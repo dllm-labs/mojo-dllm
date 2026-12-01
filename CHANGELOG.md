@@ -21,6 +21,9 @@ semantic versioning (0.y: minor bumps may break things).
 - `AGENTS.md` lists what the file tree does not show to a coding agent: the gates and what a SKIP means, the tiny
   fixtures that have no tokenizer, the benchmark tables that CI renders, and when not to open an issue or a pull
   request. `CLAUDE.md` holds one line that imports it (issue #93, pull request #299).
+- `./mojo-dllm run --prompt-file PATH` passes the prompt file to the binary (issue #125); `-` reads standard input. A
+  prompt word together with `--prompt-file` is a usage error, and a missing file or a directory stops the launcher
+  before it builds the binary or downloads a model.
 
 ## [0.3.0] - 2026-11-24
 
