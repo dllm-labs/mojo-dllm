@@ -717,16 +717,23 @@ for name in ("launch.sh", "kill.sh", "results.sh", "common.sh"):
     for m in re.finditer(r"\bec2 ([a-z][a-z-]+)", (here / name).read_text()):
         used.add(m.group(1))
 used -= {"wait", "tags"}
+pricing = set()
+for name in ("launch.sh", "common.sh"):
+    for m in re.finditer(r"\bpricing ([a-z][a-z-]+)", (here / name).read_text()):
+        pricing.add(m.group(1))
 missing = []
-for sub in sorted(used):
-    act = "ec2:" + "".join(p.capitalize() for p in sub.split("-"))
-    if not any(fnmatch.fnmatchcase(act, pat) for pat in actions):
-        missing.append(act)
+for svc, subs in (("ec2:", used), ("pricing:", pricing)):
+    for sub in sorted(subs):
+        act = svc + "".join(p.capitalize() for p in sub.split("-"))
+        if not any(fnmatch.fnmatchcase(act, pat) for pat in actions):
+            missing.append(act)
 print("ok" if not missing else "missing " + ",".join(missing))
 print(len(used))
+print(len(pricing))
 PY
 )"
-eq "policy: covers every ec2 call in the scripts" "$(sed -n 1p <<<"$POLICY_CHECK")" ok
+eq "policy: covers every ec2 and pricing call in the scripts" "$(sed -n 1p <<<"$POLICY_CHECK")" ok
+eq "policy: the check saw the pricing call" "$(sed -n 3p <<<"$POLICY_CHECK")" 1
 eq "policy: the check saw at least 8 distinct calls" "$([ "$(sed -n 2p <<<"$POLICY_CHECK")" -ge 8 ] && echo yes || echo no)" yes
 eq "policy: the group creation is tag-scoped" "$(python3 -I -c '
 import json, sys
@@ -844,7 +851,7 @@ has "kill: and the sweep is clean at the end" "$OUT" "SWEEP: instances=[] volume
 # vCPU quota before the launch
 reset allowed none
 printf '20.0\n' >"$STUB_DIR/quota"
-printf '8\t2\n' >"$STUB_DIR/cpuopts"
+printf 'm7i.4xlarge\t8\t2\n' >"$STUB_DIR/cpuopts"
 run bash "$HERE/launch.sh" --sha "$SHA"
 eq "quota: too little headroom refuses the launch" "$RC" 1
 has "quota: says the numbers" "$OUT" "20.0 allowed, 16 running, 16 needed"
@@ -858,6 +865,7 @@ run bash "$HERE/launch.sh" --sha "$SHA"
 eq "quota: an unreadable quota does not block the launch" "$RC" 0
 has "quota: but says it could not be read" "$OUT" "the vCPU quota could not be read"
 printf '256.0\n' >"$STUB_DIR/quota"
+printf 'x86_64\tNone\tNone\n' >"$STUB_DIR/itype"
 run bash "$HERE/launch.sh" --sha "$SHA" --type c7i.metal
 has "quota: a type of unknown size is said, not assumed" "$OUT" "not known here"
 
@@ -912,6 +920,239 @@ eq "rehearse: the payload is big enough to mean something (over 300 lines of 76)
 rm -rf "$T/revout"
 run python3 -I "$HERE/extract-evidence.py" "$T/rev.txt" "$T/revout"
 eq "rehearse: and it restores" "$RC" 0
+
+# ---------------------------------------------------------------- 5d. matrix toolkit: threads, price, quota family, arch, ledger
+mkprice() { # operation, usd, ...: the list of JSON strings that pricing get-products prints, one product per pair
+    python3 -I -c 'import json, sys
+a = sys.argv[1:]
+out = []
+for op, usd in zip(a[::2], a[1::2]):
+    out.append(json.dumps({"product": {"attributes": {"operation": op}}, "terms": {"OnDemand": {"A.B": {"priceDimensions": {"A.B.C": {"pricePerUnit": {"USD": usd}}}}}}}))
+print(json.dumps(out))' "$@"
+}
+PRICE_DOC="$(mkprice RunInstances 0.9273600000)"
+
+# threads: the DiffusionGemma bound was calibrated at 8, and the docs show invariance only between 4 and 8
+run bash "$HERE/launch.sh" --print-user-data --sha "$SHA"
+has "threads: the default is 8, the calibrated count" "$OUT" "DG_THREADS=8"
+run bash "$HERE/launch.sh" --print-user-data --sha "$SHA" --threads 4
+has "threads: --threads reaches the user-data" "$OUT" "DG_THREADS=4"
+for bad in 0 abc 513 '4;reboot' ''; do
+    run bash "$HERE/launch.sh" --print-user-data --sha "$SHA" --threads "$bad"
+    eq "threads: [$bad] is refused" "$RC" 1
+done
+rrun DG_SOURCE_ONLY=1 DG_THREADS=100000 bash -c '. "$0"; validate_env; echo "threads=$DG_THREADS"' "$RR"
+eq "remote threads: more threads than CPUs is cut to the CPU count" "$OUT" "threads=$(nproc)"
+rrun DG_SOURCE_ONLY=1 DG_THREADS=1 bash -c '. "$0"; validate_env; echo "threads=$DG_THREADS"' "$RR"
+eq "remote threads: control, one thread stays one" "$OUT" "threads=1"
+rrun DG_SOURCE_ONLY=1 DG_THREADS=0 bash -c '. "$0"; validate_env; echo "rc=$?"' "$RR"
+has "remote threads: zero is refused" "$OUT" "rc=1"
+has "remote threads: and says why on the console" "$(cat "$T/rr.console")" "DG_THREADS must be at least 1"
+
+# the ISA and topology lines: what a result must record to be read on another chip
+printf 'processor : 0\nflags : fpu avx2 avx512f avx512_vnni avx512_bf16 amx_tile amx_int8 sse4_2\n' >"$T/cpuinfo.x86"
+printf 'processor : 0\nflags : fpu sse2\n' >"$T/cpuinfo.old"
+printf 'Thread(s) per core:   2\nCore(s) per socket:   8\nSocket(s):            1\nNUMA node(s):         1\nModel name:           Test CPU\n' >"$T/lscpu.txt"
+printf '#!/bin/sh\ncat "%s"\n' "$T/lscpu.txt" >"$T/fake-lscpu" && chmod +x "$T/fake-lscpu"
+rrun DG_SOURCE_ONLY=1 DG_CPUINFO="$T/cpuinfo.x86" bash -c '. "$0"; isa_line' "$RR"
+eq "isa: x86 lists the vector flags that matter, in a fixed order" "$OUT" "isa: avx2 avx512f avx512_vnni avx512_bf16 amx_tile amx_int8"
+rrun DG_SOURCE_ONLY=1 DG_CPUINFO="$T/cpuinfo.old" bash -c '. "$0"; isa_line' "$RR"
+eq "isa: a CPU with none of them says none, not an empty line" "$OUT" "isa: none of the tracked flags"
+rrun DG_SOURCE_ONLY=1 DG_LSCPU_CMD="$T/fake-lscpu" bash -c '. "$0"; topology_line' "$RR"
+eq "topology: sockets, cores, threads per core, NUMA nodes" "$OUT" "topology: sockets=1 cores_per_socket=8 threads_per_core=2 numa_nodes=1"
+rrun DG_SOURCE_ONLY=1 DG_LSCPU_CMD=/nonexistent bash -c '. "$0"; topology_line' "$RR"
+eq "topology: no lscpu says unknown" "$OUT" "topology: unknown"
+# main writes both lines into the result block that reaches the console, with every phase stubbed out
+rrun DG_SOURCE_ONLY=1 DG_DRY=1 DG_INSTANCE_TYPE=m7a.4xlarge DG_CPUINFO="$T/cpuinfo.x86" DG_LSCPU_CMD="$T/fake-lscpu" \
+    bash -c '. "$0"; dl_start() { :; }; phase_pkgs() { :; }; phase_clone() { :; }; phase_build() { :; }; phase_model() { :; }
+        phase_reference() { :; }; phase_mojo() { :; }; phase_compare() { :; }; main' "$RR"
+has "remote main: the console block carries the isa line" "$(cat "$T/rr.console")" "isa: avx2 avx512f avx512_vnni avx512_bf16 amx_tile amx_int8"
+has "remote main: and the topology line" "$(cat "$T/rr.console")" "topology: sockets=1 cores_per_socket=8 threads_per_core=2 numa_nodes=1"
+
+# price by type, from the Pricing API; the run keeps its own price
+reset allowed none
+printf '%s\n' "$PRICE_DOC" >"$STUB_DIR/price.json"
+run bash "$HERE/launch.sh" --sha "$SHA" --type m7a.4xlarge
+eq "price: a dry run with a looked-up price exits 0" "$RC" 0
+has "price: the plan prints the looked-up price" "$OUT" 'm7a.4xlarge at $0.9274/h'
+eq "price: one pricing call" "$(count '^pricing get-products')" 1
+reset allowed none
+printf 'FAIL\n' >"$STUB_DIR/price.json"
+run bash "$HERE/launch.sh" --sha "$SHA" --type m7a.4xlarge
+eq "price: a failing lookup does not block a dry run" "$RC" 0
+has "price: and says the price is unknown" "$OUT" "price of m7a.4xlarge unknown here"
+run bash "$HERE/launch.sh" --sha "$SHA"
+has "price: the default type falls back to its built-in price" "$OUT" 'm7i.4xlarge at $0.8064/h'
+reset allowed none
+printf '%s\n' "$PRICE_DOC" >"$STUB_DIR/price.json"
+run env EC2_PRICE_PER_HOUR=2 bash "$HERE/launch.sh" --sha "$SHA" --type m7a.4xlarge
+eq "price: EC2_PRICE_PER_HOUR wins and nothing is looked up" "$(count '^pricing get-products')" 0
+START_CONSOLE=$'noise\nDGRUN START r1\nmore noise\n'
+reset allowed none "$START_CONSOLE"
+printf '%s\n' "$PRICE_DOC" >"$STUB_DIR/price.json"
+run bash "$HERE/launch.sh" --go --sha "$SHA" --type m7a.4xlarge
+eq "price: the launch goes on with a looked-up price" "$RC" 0
+eq "price: the run records its type" "$(sed -n 's/^TYPE=//p' "$EC2_STATE_DIR/r1.env")" m7a.4xlarge
+eq "price: and its price, trailing zeros trimmed" "$(sed -n 's/^PRICE_PER_HOUR=//p' "$EC2_STATE_DIR/r1.env")" 0.92736
+eq "price: and its thread count" "$(sed -n 's/^THREADS=//p' "$EC2_STATE_DIR/r1.env")" 8
+hreset "$(mkblock r1 'STATUS: complete' 'x: 1')" "$(($(date +%s) + 3600))"
+printf 'TYPE=c7i.xlarge\nPRICE_PER_HOUR=0.1785\n' >>"$EC2_STATE_DIR/r1.env"
+run env HARVEST_POLL_SECONDS=1 bash "$HERE/harvest.sh" --run r1 --wait 10
+has "harvest: the cost line uses the run's own type and price" "$OUT" 'c7i.xlarge at $0.1785/h'
+hasnt "harvest: and not the default type" "$OUT" 'm7i.4xlarge at'
+hreset "$(mkblock r1 'STATUS: complete' 'x: 1')" "$(($(date +%s) + 3600))"
+printf 'TYPE=c7i.xlarge\nPRICE_PER_HOUR=0.1785\n' >>"$EC2_STATE_DIR/r1.env"
+run env EC2_PRICE_PER_HOUR=9 HARVEST_POLL_SECONDS=1 bash "$HERE/harvest.sh" --run r1 --wait 10
+has "harvest: an explicit EC2_PRICE_PER_HOUR still wins" "$OUT" 'c7i.xlarge at $9.0000/h'
+
+# the lookup itself: a capacity-block product with price 0 comes back beside the plain one and must not win
+printf '%s\n' "$(mkprice RunInstances:CB 0.0000000000 RunInstances 21.9576400000)" >"$STUB_DIR/price.json"
+eq "price lookup: the capacity-block product at 0 is skipped" "$(price_lookup p4d.24xlarge)" 21.95764
+printf '%s\n' "$(mkprice RunInstances:0002 9.9 RunInstances 0.5)" >"$STUB_DIR/price.json"
+eq "price lookup: a non-RunInstances product is skipped" "$(price_lookup m7i.4xlarge)" 0.5
+printf '%s\n' "$(mkprice RunInstances 1.5 RunInstances 2.5)" >"$STUB_DIR/price.json"
+price_lookup m7i.4xlarge >/dev/null && bad "price lookup: two different prices must refuse" "got an answer" || ok "price lookup: two different prices refuse, it does not pick one"
+printf '%s\n' "$(mkprice RunInstances 0.0000000000)" >"$STUB_DIR/price.json"
+price_lookup m7i.4xlarge >/dev/null && bad "price lookup: only a price of 0 must refuse" "got an answer" || ok "price lookup: a price of 0 is no price"
+printf 'None\n' >"$STUB_DIR/price.json"
+price_lookup m7i.4xlarge >/dev/null && bad "price lookup: no product must refuse" "got an answer" || ok "price lookup: no product is no price"
+
+# vCPU quota by family, vCPU count from the type, only the same family counted
+eq "quota family: m7i is Standard" "$(quota_for_type m7i.4xlarge)" "$(printf 'L-1216C47A\tstandard')"
+eq "quota family: a Graviton c7g is Standard" "$(quota_for_type c7g.16xlarge)" "$(printf 'L-1216C47A\tstandard')"
+eq "quota family: im4gn is Standard (storage optimised)" "$(quota_for_type im4gn.large)" "$(printf 'L-1216C47A\tstandard')"
+eq "quota family: g5 is G and VT" "$(quota_for_type g5.xlarge)" "$(printf 'L-DB2E81BA\tG and VT')"
+eq "quota family: vt1 is G and VT" "$(quota_for_type vt1.3xlarge)" "$(printf 'L-DB2E81BA\tG and VT')"
+eq "quota family: p4d is P" "$(quota_for_type p4d.24xlarge)" "$(printf 'L-417A185B\tP')"
+for f in inf2.xlarge hpc7a.96xlarge dl1.24xlarge trn1.2xlarge mac2.metal x2idn.16xlarge u-6tb1.metal; do
+    quota_for_type "$f" >/dev/null && bad "quota family: $f must be unknown" "got an answer" || ok "quota family: $f is unknown, said and not guessed"
+done
+reset allowed none
+printf '256.0\n' >"$STUB_DIR/quota"
+printf 'x86_64\t64\tNone\n' >"$STUB_DIR/itype"
+printf 'm7i.4xlarge\t8\t2\ng5.xlarge\t2\t2\n' >"$STUB_DIR/cpuopts"
+run bash "$HERE/launch.sh" --sha "$SHA" --type m7i.16xlarge
+has "quota: the vCPU count comes from the type, and only the same family is counted" "$OUT" "running now: 16, this run needs 64"
+reset allowed none
+printf '256.0\n' >"$STUB_DIR/quota"
+printf 'x86_64\t4\tNone\n' >"$STUB_DIR/itype"
+run bash "$HERE/launch.sh" --sha "$SHA" --type x2idn.16xlarge
+has "quota: an unknown family is said, not assumed" "$OUT" "quota family of x2idn.16xlarge is not known"
+eq "quota: and the quota was not read" "$(count '^service-quotas')" 0
+run bash "$HERE/launch.sh" --sha "$SHA" --type inf2.xlarge
+eq "accelerator: an Inferentia type is refused" "$RC" 1
+has "accelerator: and says so" "$OUT" "accelerator type"
+reset allowed none
+printf 'FAIL\n' >"$STUB_DIR/itype"
+run bash "$HERE/launch.sh" --go --sha "$SHA"
+eq "type info: a --go that cannot read the type is refused" "$RC" 1
+has "type info: and says the checks cannot run" "$OUT" "checks cannot run"
+eq "type info: nothing was launched" "$(count '^ec2 run-instances')" 0
+
+# the architecture and GPU guards: this toolkit's job needs x86_64 and no GPU driver
+reset allowed none
+printf 'arm64\t16\tNone\n' >"$STUB_DIR/itype"
+run bash "$HERE/launch.sh" --sha "$SHA" --type m8g.4xlarge
+eq "arch: an arm64 type is refused" "$RC" 1
+has "arch: and says why" "$OUT" "x86_64 only"
+eq "arch: nothing was launched or asked of RunInstances" "$(count '^ec2 run-instances')" 0
+printf 'x86_64\t4\tA10G\n' >"$STUB_DIR/itype"
+run bash "$HERE/launch.sh" --sha "$SHA" --type g5.xlarge
+eq "gpu: a GPU type is refused" "$RC" 1
+has "gpu: and says there is no driver image yet" "$OUT" "no NVIDIA driver image"
+printf 'x86_64\t16\tNone\n' >"$STUB_DIR/itype"
+run bash "$HERE/launch.sh" --sha "$SHA" --type m7i.4xlarge
+eq "arch: control, an x86_64 CPU type goes on" "$RC" 0
+
+# ledger: one row per launch, closed with the real minutes, budget and window refused before anything is created
+LG="$EC2_STATE_DIR/ledger.csv"
+reset allowed none "$START_CONSOLE"
+run bash "$HERE/launch.sh" --go --sha "$SHA"
+eq "ledger: a launch writes one open row" "$(/usr/bin/grep -c '^r1,' "$LG")" 1
+IFS=, read -r _ l_type l_price _ l_cap l_end _ _ <<<"$(/usr/bin/grep '^r1,' "$LG")"
+eq "ledger: the row names the type" "$l_type" m7i.4xlarge
+eq "ledger: the price" "$l_price" 0.8064
+eq "ledger: and the cap in minutes" "$l_cap" 240
+eq "ledger: the row is open, no end yet" "${l_end:-open}" open
+run bash "$HERE/ledger.sh"
+has "ledger.sh: shows the open row" "$OUT" "r1 m7i.4xlarge"
+has "ledger.sh: counts the worst case of an open run" "$OUT" 'open, worst case $3.23'
+printf 'run,type,price_per_hour,launch_epoch,cap_minutes,end_epoch,minutes,cost_usd\nr1,m7i.4xlarge,1.0,%s,60,,,\n' "$(($(date +%s) - 3600))" >"$LG"
+ledger_close r1
+IFS=, read -r _ _ _ _ _ _ l_min l_cost <<<"$(/usr/bin/grep '^r1,' "$LG")"
+eq "ledger: closing a row records the minutes" "${l_min%%.*}" 60
+eq "ledger: and the cost from price and minutes" "$l_cost" 1.00
+before="$(cat "$LG")"
+ledger_close r1
+eq "ledger: closing twice changes nothing" "$(cat "$LG")" "$before"
+printf 'run,type,price_per_hour,launch_epoch,cap_minutes,end_epoch,minutes,cost_usd\nold,m7i.4xlarge,1.0,1,60,2,60.0,1.00\n' >"$LG"
+before="$(cat "$LG")"
+ledger_close old
+eq "ledger: a row closed long ago is not recomputed" "$(cat "$LG")" "$before"
+run bash "$HERE/ledger.sh"
+has "ledger.sh: totals the closed cost" "$OUT" 'spent $1.00'
+reset allowed running
+printf 'run,type,price_per_hour,launch_epoch,cap_minutes,end_epoch,minutes,cost_usd\nr1,m7i.4xlarge,1.0,%s,60,,,\n' "$(($(date +%s) - 600))" >"$EC2_STATE_DIR/ledger.csv"
+printf 'RUN_ID=r1\nLAUNCH_EPOCH=%s\n' "$(($(date +%s) - 600))" >"$EC2_STATE_DIR/r1.env"
+run bash "$HERE/kill.sh" --run r1
+eq "kill: the sweep is clean" "$RC" 0
+IFS=, read -r _ _ _ _ _ l_end _ <<<"$(/usr/bin/grep '^r1,' "$EC2_STATE_DIR/ledger.csv")"
+eq "kill: closes the ledger row once the instance is gone" "$([ -n "$l_end" ] && echo closed || echo open)" closed
+reset allowed none
+printf 'run,type,price_per_hour,launch_epoch,cap_minutes,end_epoch,minutes,cost_usd\nr1,m7i.4xlarge,1.0,%s,60,,,\n' "$(($(date +%s) - 600))" >"$EC2_STATE_DIR/ledger.csv"
+printf 'RUN_ID=r1\nREGION=us-east-2\nLAUNCH_EPOCH=%s\n' "$(($(date +%s) - 600))" >"$EC2_STATE_DIR/r1.env"
+run env EC2_REGION=us-west-2 bash "$HERE/kill.sh" --run r1
+has "kill: another region does not close the row" "$OUT" "stays open: the run was launched in us-east-2"
+eq "kill: and the row is still open" "$(/usr/bin/grep -c '^r1,m7i.4xlarge,1.0,[0-9]*,60,,,$' "$EC2_STATE_DIR/ledger.csv")" 1
+reset stuck running
+printf 'run,type,price_per_hour,launch_epoch,cap_minutes,end_epoch,minutes,cost_usd\nr1,m7i.4xlarge,1.0,%s,60,,,\n' "$(($(date +%s) - 600))" >"$EC2_STATE_DIR/ledger.csv"
+run bash "$HERE/kill.sh" --run r1
+eq "kill: an instance that did not terminate leaves the row open" "$(/usr/bin/grep -c '^r1,m7i.4xlarge,1.0,[0-9]*,60,,,$' "$EC2_STATE_DIR/ledger.csv")" 1
+
+ledger_rows() { # price, cap, closed cost; writes a ledger with one closed row and nothing open
+    printf 'run,type,price_per_hour,launch_epoch,cap_minutes,end_epoch,minutes,cost_usd\nold,m7i.4xlarge,1.0,1,60,2,60.0,%s\n' "$1" >"$EC2_STATE_DIR/ledger.csv"
+}
+reset allowed none
+ledger_rows 4.50
+run env EC2_PRICE_PER_HOUR=1 bash "$HERE/launch.sh" --sha "$SHA" --max-minutes 60 --budget-usd 5
+eq "budget: spent 4.50 plus a 1.00 worst case is over a 5 budget" "$RC" 1
+has "budget: says the numbers" "$OUT" 'budget $5'
+ledger_rows 3.50
+run env EC2_PRICE_PER_HOUR=1 bash "$HERE/launch.sh" --sha "$SHA" --max-minutes 60 --budget-usd 5
+eq "budget: control, 3.50 plus 1.00 fits in 5" "$RC" 0
+ledger_rows 0
+printf 'open1,m7i.4xlarge,1.0,%s,120,,,\n' "$(date +%s)" >>"$EC2_STATE_DIR/ledger.csv"
+run env EC2_PRICE_PER_HOUR=1 bash "$HERE/launch.sh" --sha "$SHA" --max-minutes 60 --budget-usd 2.5
+eq "budget: an open run counts at its worst case" "$RC" 1
+printf 'FAIL\n' >"$STUB_DIR/price.json"
+run bash "$HERE/launch.sh" --sha "$SHA" --type m7a.4xlarge --budget-usd 500
+eq "budget: no known price refuses, it never passes" "$RC" 1
+has "budget: and says it cannot check without a price" "$OUT" "cannot check the budget without a price"
+printf 'run,type,price_per_hour,launch_epoch,cap_minutes,end_epoch,minutes,cost_usd\nold,x,,1,60,2,60.0,\n' >"$EC2_STATE_DIR/ledger.csv"
+run env EC2_PRICE_PER_HOUR=1 bash "$HERE/launch.sh" --sha "$SHA" --budget-usd 500
+eq "budget: a past run with no price refuses too" "$RC" 1
+has "budget: and says the ledger holds a run with no price" "$OUT" "with no price"
+for bad in 0 0.0 . .. 0,8 abc; do
+    run env EC2_PRICE_PER_HOUR="$bad" bash "$HERE/launch.sh" --sha "$SHA"
+    eq "price: EC2_PRICE_PER_HOUR [$bad] is refused" "$RC" 1
+done
+eq "locale: common.sh reads and writes numbers in C" "$(LC_ALL=es_AR.UTF-8 LC_NUMERIC=de_DE.UTF-8 bash -c '. "$1"; echo "$LC_ALL"' _ "$HERE/common.sh")" C
+rm -f "$EC2_STATE_DIR/ledger.csv"
+run env EC2_PRICE_PER_HOUR=1 bash "$HERE/launch.sh" --sha "$SHA" --budget-usd 500
+eq "budget: no ledger yet is spent 0, and goes on" "$RC" 0
+run bash "$HERE/launch.sh" --sha "$SHA" --budget-usd abc
+eq "budget: a non-numeric budget is refused" "$RC" 1
+
+printf 'run,type,price_per_hour,launch_epoch,cap_minutes,end_epoch,minutes,cost_usd\nfirst,m7i.4xlarge,1.0,%s,60,%s,60.0,1.00\n' "$(($(date +%s) - 80 * 3600))" "$(($(date +%s) - 79 * 3600))" >"$EC2_STATE_DIR/ledger.csv"
+run env EC2_PRICE_PER_HOUR=1 bash "$HERE/launch.sh" --sha "$SHA" --window-hours 72
+eq "window: 80 hours after the first launch is outside a 72 hour window" "$RC" 1
+has "window: says so" "$OUT" "72 hour window"
+printf 'run,type,price_per_hour,launch_epoch,cap_minutes,end_epoch,minutes,cost_usd\nfirst,m7i.4xlarge,1.0,%s,60,%s,60.0,1.00\n' "$(($(date +%s) - 10 * 3600))" "$(($(date +%s) - 9 * 3600))" >"$EC2_STATE_DIR/ledger.csv"
+run env EC2_PRICE_PER_HOUR=1 bash "$HERE/launch.sh" --sha "$SHA" --window-hours 72
+eq "window: control, 10 hours in leaves room for a 4 hour cap" "$RC" 0
+printf 'run,type,price_per_hour,launch_epoch,cap_minutes,end_epoch,minutes,cost_usd\nfirst,m7i.4xlarge,1.0,%s,60,%s,60.0,1.00\n' "$(($(date +%s) - 70 * 3600))" "$(($(date +%s) - 69 * 3600))" >"$EC2_STATE_DIR/ledger.csv"
+run env EC2_PRICE_PER_HOUR=1 bash "$HERE/launch.sh" --sha "$SHA" --window-hours 72
+eq "window: 70 hours in, a 4 hour cap would end past hour 72" "$RC" 1
 
 # ---------------------------------------------------------------- 9. syntax and lint
 for f in common.sh launch.sh kill.sh results.sh remote-run.sh session.sh selftest.sh stub-aws.sh harvest.sh rehearse.sh; do

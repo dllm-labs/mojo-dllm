@@ -9,6 +9,10 @@
 #   EC2_MAX_MINUTES     240           hard cap: the instance powers itself off, and terminates, after this long
 #   EC2_GRACE_MINUTES   15            how long the instance keeps re-printing the result before it powers off
 #   EC2_STATE_DIR       <here>/state  run records, the user-data that was sent, verified results
+#   EC2_THREADS         8             threads of the reference and candidate passes (launch.sh --threads)
+#   EC2_BUDGET_USD      (none)        refuse a launch whose worst case would take the ledger past this (--budget-usd)
+#   EC2_WINDOW_HOURS    (none)        refuse a launch that would end after this many hours from the first one (--window-hours)
+#   EC2_PRICE_PER_HOUR  (looked up)   on-demand price of the type; the Pricing API answers when it is not set
 #   EC2_POLL_SECONDS    15            pause between polls (tests set 0)
 #   EC2_START_POLLS     48            polls for the START marker after launch (48 x 15 s = 12 min)
 #   EC2_TERM_POLLS      40            polls while waiting for the security group to be free (40 x 15 s)
@@ -19,6 +23,8 @@ EC2_TYPE="${EC2_TYPE:-m7i.4xlarge}"
 EC2_DISK_GB="${EC2_DISK_GB:-100}"
 EC2_MAX_MINUTES="${EC2_MAX_MINUTES:-240}"
 EC2_GRACE_MINUTES="${EC2_GRACE_MINUTES:-15}"
+# awk and printf follow the locale: a comma decimal would split a ledger row, so every script reads and writes numbers in C.
+export LC_ALL=C
 EC2_STATE_DIR="${EC2_STATE_DIR:-$EC2_HERE/state}"
 EC2_POLL_SECONDS="${EC2_POLL_SECONDS:-15}"
 EC2_START_POLLS="${EC2_START_POLLS:-48}"
@@ -33,6 +39,10 @@ done
 EC2_DEFAULT_TYPE=m7i.4xlarge
 EC2_DEFAULT_PRICE=0.8064
 EC2_PRICE_PER_HOUR="${EC2_PRICE_PER_HOUR:-}"
+EC2_THREADS="${EC2_THREADS:-8}" # the DiffusionGemma bound was calibrated at 8 threads
+EC2_BUDGET_USD="${EC2_BUDGET_USD:-}"
+EC2_WINDOW_HOURS="${EC2_WINDOW_HOURS:-}"
+EC2_LEDGER="${EC2_LEDGER:-$EC2_STATE_DIR/ledger.csv}"
 EC2_PROJECT_KEY=Project
 EC2_PROJECT_VALUE=mojo-dllm-cpu-parity
 EC2_RUN_KEY=mojo-dllm-run
@@ -127,13 +137,160 @@ check_account() {
         die "these credentials are for account $CALLER_ACCOUNT, but the last launch was in $want. Nothing was done."
 }
 
+# effective_price: the price per hour used for caps and the ledger: EC2_PRICE_PER_HOUR, else the built-in price of the
+# default type, else nothing.
+effective_price() {
+    if [ -n "$EC2_PRICE_PER_HOUR" ]; then
+        printf '%s' "$EC2_PRICE_PER_HOUR"
+    elif [ "$EC2_TYPE" = "$EC2_DEFAULT_TYPE" ]; then
+        printf '%s' "$EC2_DEFAULT_PRICE"
+    fi
+}
+
 price_note() { # $1 = hours; prints the cost cap, or says the price is unknown
-    local p="$EC2_PRICE_PER_HOUR"
-    [ -z "$p" ] && [ "$EC2_TYPE" = "$EC2_DEFAULT_TYPE" ] && p="$EC2_DEFAULT_PRICE"
+    local p
+    p="$(effective_price)"
     if [ -z "$p" ]; then
         echo "price of $EC2_TYPE unknown here; set EC2_PRICE_PER_HOUR to print a cap"
     else
         awk -v h="$1" -v p="$p" -v t="$EC2_TYPE" 'BEGIN { printf "%s at $%.4f/h for at most %.2f h = at most $%.2f (compute only)\n", t, p, h, h * p }'
+    fi
+}
+
+# price_lookup <type>: the on-demand Linux price per hour in $EC2_REGION from the Pricing API (its endpoint is in
+# us-east-1), trailing zeros trimmed. Prints nothing and returns 1 when it cannot say: no permission, no product, or
+# two different prices. A capacity-block product comes back beside the plain one with a price of 0; only the plain
+# RunInstances product with a price above 0 counts.
+price_lookup() {
+    local raw out
+    raw="$(aws --region us-east-1 pricing get-products --service-code AmazonEC2 --max-results 20 \
+        --filters "Type=TERM_MATCH,Field=instanceType,Value=$1" "Type=TERM_MATCH,Field=regionCode,Value=$EC2_REGION" \
+        Type=TERM_MATCH,Field=operatingSystem,Value=Linux Type=TERM_MATCH,Field=tenancy,Value=Shared \
+        Type=TERM_MATCH,Field=preInstalledSw,Value=NA Type=TERM_MATCH,Field=capacitystatus,Value=Used \
+        --query PriceList --output json 2>&1)" || return 1
+    out="$(python3 -I -c '
+import json, sys
+from decimal import Decimal
+seen = set()
+for item in json.loads(sys.stdin.read()):
+    doc = json.loads(item) if isinstance(item, str) else item
+    if doc.get("product", {}).get("attributes", {}).get("operation") != "RunInstances":
+        continue
+    for term in doc.get("terms", {}).get("OnDemand", {}).values():
+        for dim in term.get("priceDimensions", {}).values():
+            v = Decimal(dim["pricePerUnit"]["USD"])
+            if v > 0:
+                seen.add(v)
+if len(seen) != 1:
+    sys.exit(1)
+s = format(seen.pop(), "f")
+print(s.rstrip("0").rstrip(".") if "." in s else s)
+' <<<"$raw" 2>/dev/null)" || return 1
+    [[ $out =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 1
+    printf '%s' "$out"
+}
+
+# load_run_env <run>: the type and price a run was launched with, from the record launch.sh wrote, so a later script
+# prices the run it is about and not the default type. An explicit EC2_PRICE_PER_HOUR still wins.
+load_run_env() {
+    local f="$EC2_STATE_DIR/$1.env" t p
+    [ -f "$f" ] || return 0
+    t="$(sed -n 's/^TYPE=//p' "$f" | tail -n 1)"
+    p="$(sed -n 's/^PRICE_PER_HOUR=//p' "$f" | tail -n 1)"
+    [[ $t =~ ^[a-z0-9]+\.[a-z0-9]+$ ]] && EC2_TYPE="$t"
+    if [ -z "$EC2_PRICE_PER_HOUR" ] && [[ $p =~ ^[0-9]+(\.[0-9]+)?$ ]]; then EC2_PRICE_PER_HOUR="$p"; fi
+    return 0
+}
+
+# type_info <type>: sets ITYPE_ARCH, ITYPE_VCPUS and ITYPE_GPU (the first GPU's name, "None" without one).
+type_info() {
+    local raw
+    ITYPE_ARCH="" ITYPE_VCPUS="" ITYPE_GPU=""
+    raw="$(ec2 describe-instance-types --instance-types "$1" \
+        --query 'InstanceTypes[0].[ProcessorInfo.SupportedArchitectures[0],VCpuInfo.DefaultVCpus,GpuInfo.Gpus[0].Name]' --output text 2>&1)" || {
+        say "note: could not read the properties of $1 (${raw:0:100}); the architecture, GPU and vCPU checks are skipped"
+        return 1
+    }
+    IFS=$'\t' read -r ITYPE_ARCH ITYPE_VCPUS ITYPE_GPU <<<"$raw"
+}
+
+# quota_for_type <type>: prints "<quota code><TAB><label>" for the on-demand vCPU quota that governs the type, or returns
+# 1 for a family this script does not know. Standard covers A, C, D, H, I, M, R, T and Z; G and VT share a quota; P has
+# its own. Inf, HPC, DL, Trn, Mac, U and X have separate quotas and are not guessed.
+quota_for_type() {
+    case "${1%%.*}" in
+        inf* | hpc* | dl* | trn* | mac*) return 1 ;;
+        g* | vt*) printf 'L-DB2E81BA\tG and VT\n' ;;
+        p*) printf 'L-417A185B\tP\n' ;;
+        [acdhimrtz]*) printf 'L-1216C47A\tstandard\n' ;;
+        *) return 1 ;;
+    esac
+}
+
+# ---------------------------------------------------------------- ledger
+# One row per launch in $EC2_LEDGER (state/ledger.csv): launch.sh opens it, kill.sh closes it with the real minutes.
+# An open row counts at its worst case (price x cap), a closed row at price x minutes.
+LEDGER_HEADER='run,type,price_per_hour,launch_epoch,cap_minutes,end_epoch,minutes,cost_usd'
+ledger_open() { # run type price launch_epoch cap_minutes
+    [ -s "$EC2_LEDGER" ] || printf '%s\n' "$LEDGER_HEADER" >"$EC2_LEDGER"
+    printf '%s,%s,%s,%s,%s,,,\n' "$1" "$2" "$3" "$4" "$5" >>"$EC2_LEDGER"
+}
+ledger_close() { # run: idempotent, a closed row is left alone
+    [ -s "$EC2_LEDGER" ] || return 0
+    local tmp="$EC2_LEDGER.tmp.$$"
+    awk -F, -v OFS=, -v run="$1" -v now="$(date +%s)" '
+        NR == 1 { print; next }
+        $1 == run && $6 == "" && $4 ~ /^[0-9]+$/ {
+            m = (now - $4) / 60
+            if (m < 1) m = 1 # EC2 bills at least a minute
+            $6 = now
+            $7 = sprintf("%.1f", m)
+            $8 = ($3 ~ /^[0-9.]+$/) ? sprintf("%.2f", $3 * m / 60) : ""
+        }
+        { print }' "$EC2_LEDGER" >"$tmp" && mv "$tmp" "$EC2_LEDGER"
+}
+ledger_open_runs() { # the run ids that have an open row
+    [ -s "$EC2_LEDGER" ] || return 0
+    awk -F, 'NR > 1 && $6 == "" { print $1 }' "$EC2_LEDGER"
+}
+ledger_totals() { # spent=<usd> open_worst=<usd> unknown=<rows with no price>
+    if [ ! -s "$EC2_LEDGER" ]; then echo "spent=0.00 open_worst=0.00 unknown=0"; return 0; fi
+    awk -F, '
+        NR == 1 { next }
+        $6 != "" { if ($8 ~ /^[0-9.]+$/) spent += $8; else unknown++; next }
+        { if ($3 ~ /^[0-9.]+$/ && $5 ~ /^[0-9]+$/) open += $3 * $5 / 60; else unknown++ }
+        END { printf "spent=%.2f open_worst=%.2f unknown=%d\n", spent, open, unknown }' "$EC2_LEDGER"
+}
+ledger_first_launch() { # epoch of the earliest launch, or nothing
+    [ -s "$EC2_LEDGER" ] || return 0
+    awk -F, 'NR > 1 && $4 ~ /^[0-9]+$/ && (min == "" || $4 < min) { min = $4 } END { if (min != "") print min }' "$EC2_LEDGER"
+}
+
+# budget_check <price per hour> <cap minutes>: dies when this run, with what the ledger already holds, would pass
+# EC2_BUDGET_USD, or would end after the EC2_WINDOW_HOURS window that began at the first launch. A budget it cannot
+# check (no price, a past run with no price) refuses: the guard never passes because it could not ask.
+budget_check() {
+    local price="$1" cap="$2" t spent open unk worst first end
+    if [ -n "$EC2_BUDGET_USD" ]; then
+        [[ $EC2_BUDGET_USD =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "--budget-usd must be a number, got [${EC2_BUDGET_USD:0:20}]"
+        [[ $price =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "cannot check the budget without a price for $EC2_TYPE; set EC2_PRICE_PER_HOUR"
+        t="$(ledger_totals)"
+        IFS=' =' read -r _ spent _ open _ unk <<<"$t"
+        [ "$unk" = 0 ] || die "the ledger holds $unk run(s) with no price, so the budget cannot be checked"
+        worst="$(awk -v p="$price" -v m="$cap" 'BEGIN { printf "%.2f", p * m / 60 }')"
+        awk -v s="$spent" -v o="$open" -v w="$worst" -v b="$EC2_BUDGET_USD" 'BEGIN { exit (s + o + w <= b) ? 0 : 1 }' ||
+            die "budget \$$EC2_BUDGET_USD: spent \$$spent, open runs \$$open at worst, this run \$$worst at worst. Nothing was launched."
+        say "budget \$$EC2_BUDGET_USD: spent \$$spent, open \$$open, this run at most \$$worst"
+    fi
+    if [ -n "$EC2_WINDOW_HOURS" ]; then
+        [[ $EC2_WINDOW_HOURS =~ ^[0-9]+$ ]] && [ "$EC2_WINDOW_HOURS" -ge 1 ] ||
+            die "--window-hours must be a whole number of hours, got [${EC2_WINDOW_HOURS:0:20}]"
+        first="$(ledger_first_launch)"
+        if [[ $first =~ ^[0-9]+$ ]]; then
+            end=$(($(date +%s) + cap * 60))
+            [ "$end" -le $((first + 10#$EC2_WINDOW_HOURS * 3600)) ] ||
+                die "this run would end after the $EC2_WINDOW_HOURS hour window that began at $(date -d "@$first" '+%F %T'). Nothing was launched."
+        fi
     fi
 }
 

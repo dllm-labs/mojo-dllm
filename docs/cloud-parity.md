@@ -19,11 +19,14 @@ nothing until you pass `--go`.
   `scripts/ec2/iam-policy.json` is a draft policy for a restricted user. IAM has not validated it, so read it before
   you attach it.
 - `bash`, `python3`, `tar`, `gzip` and `base64` on your machine.
-- A quota of 16 standard on-demand vCPUs. `launch.sh` reads the quota and refuses a launch that does not fit. A dry
-  run does not check it.
+- An on-demand vCPU quota that fits the instance type (16 for the default). The `DryRun` call of EC2 does not check
+  quotas, so `launch.sh` reads the quota of the type's own family (Standard, G and VT, or P), counts the running
+  instances of that family and refuses a launch that does not fit. For a family whose quota it does not know (Inf,
+  HPC, Trn) it says so and checks nothing.
 - Money. `m7i.4xlarge` (16 vCPU, 64 GiB) costs $0.8064 an hour in `us-east-2` at the time of writing; check the
   current price. `launch.sh` prints the worst case for your cap before it launches, and the instance powers itself
-  off at the cap.
+  off at the cap. For another type it reads the on-demand price from the Pricing API (`pricing:GetProducts`, served
+  from `us-east-1`). `EC2_PRICE_PER_HOUR` replaces that price, and a price it cannot read is named in the plan.
 
 The instance runs Ubuntu 24.04 with a 100 GB gp3 root volume. It needs outbound internet to reach GitHub, PyPI,
 Modular's package index and Hugging Face. The default VPC's public subnets give it that.
@@ -51,6 +54,29 @@ step.
 `--name`, `--tag K=V`, `--subnet`, `--sg` and `--ami` match an existing account's conventions, `--type` changes the
 instance (32 GiB classes are out: one pass peaks near 26 GiB), and `EC2_REGION` changes the region.
 `bash scripts/ec2/launch.sh --help` lists every option.
+
+## Other chips, thread counts and a budget
+
+The default is one `m7i.4xlarge` at 8 threads, the setting of the recorded calibration. Three options widen it.
+
+- `--type` picks another x86_64 instance type (one pass peaks near 26 GiB, so pick 64 GiB or more). `launch.sh` refuses
+  an Arm type, because the Mojo toolchain needs x86_64, a GPU or Inferentia type, because the image carries no
+  driver, and any type whose properties it cannot read. Next to the `cpu:` line the
+  guest writes an `isa:` line (which of `avx2`, `avx512f`, `avx512_vnni`, `avx_vnni`, `avx512_bf16`, `amx_tile`,
+  `amx_int8` and `amx_bf16` the CPU has) and a `topology:` line (sockets, cores per socket, threads per core, NUMA
+  nodes), so a result from another chip says what it ran on.
+- `--threads N` (1 to 512, default 8) sets the thread count of the reference and candidate passes. The guest cuts it
+  to the CPU count of the instance. The calibration was recorded at 8 threads, so a result at another count is a new
+  measurement and does not replace it.
+- `--budget-usd N` and `--window-hours N` hold a series of runs to a limit. Each launch writes a row to
+  `scripts/ec2/state/ledger.csv`, and `kill.sh` (which `harvest.sh` runs) closes the row with the real minutes. A
+  launch is refused when the closed runs, the open runs at their worst case (price times cap) and the new run at its
+  worst case would pass the budget, or when the new run would end after the window that began with the first launch in
+  the ledger. A guard that cannot check refuses: a type with no known price, or an earlier run with no price, stops
+  the launch. `bash scripts/ec2/ledger.sh` prints every run and the totals.
+
+The ledger counts compute only. The root volume and the traffic cost a little more, and a run launched from another
+checkout has its own ledger.
 
 ## What the instance does
 
@@ -93,7 +119,8 @@ The result file is `scripts/ec2/state/<run>.evidence/<date>-diffusion-gemma-<ste
 2. Run `uv run --no-project python scripts/bench_table.py --write` and commit the tables it rewrites. CI fails on
    drift.
 3. Open a pull request that adds those files. In the description, give the CPU model and instance type (the first
-   lines of `state/<run>.result.txt`), the commit, and the metric lines.
+   lines of `state/<run>.result.txt`), the thread count, the `isa:` and `topology:` lines, the commit, and the
+   metric lines.
 
 A refusal is a result as well. When `compare` stops because the numbers fall outside the bound, or the reference does
 not reproduce the calibration on your CPU, no file is written. Open an issue with the `compare:` lines from

@@ -12,6 +12,11 @@ semantic versioning (0.y: minor bumps may break things).
   the result is in: `launch.sh` (dry run by default, `--rehearse` for a cheap transport check), `harvest.sh`,
   `results.sh`, `kill.sh`, and a self-test with a stub `aws` that CI runs. [Cloud parity runs](docs/cloud-parity.md)
   describes the cost, the safety layers and how to submit a result.
+- `scripts/ec2/launch.sh` takes `--threads`, `--budget-usd` and `--window-hours`. It reads the on-demand price of the
+  instance type from the Pricing API, refuses Arm and GPU types, and checks the vCPU quota of the type's own family. A
+  ledger in `scripts/ec2/state/` records each run, `ledger.sh` prints it, and `launch.sh` refuses a run that would pass
+  the budget or the time window. The result block gains `isa:` and `topology:` lines, so a run on another chip says
+  which vector instructions and how many cores it had. `harvest.sh` prints the cost of the run's own type.
 - `./mojo-dllm doctor --json` prints the doctor's checks as one line of JSON for scripts and agents, with a `schema`
   number, an overall `ok` and one entry per check (`id`, `status`, `detail`, `fix`). The exit status is the text
   report's, and a misspelled option such as `--jsno` or `--jsonx` is refused with exit 2 (issue #116, pull request #300).

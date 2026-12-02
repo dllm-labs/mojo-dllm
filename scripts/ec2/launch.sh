@@ -18,6 +18,9 @@
 #                          kill.sh and results.sh refuse to run under credentials for a different account.
 #          --tag K=V       an extra tag on the instance, its volume and its group (repeatable, at most 5, no repeated key); K and
 #                          V take letters, digits and . _ - only, and K may not be Name, Project or mojo-dllm-run
+#          --threads N     threads of the reference and candidate passes (default $EC2_THREADS, 8: the calibrated count)
+#          --budget-usd N  refuse the launch when the ledger (state/ledger.csv) plus this run's worst case would pass N dollars
+#          --window-hours N  refuse a launch that would end after N hours from the first launch in the ledger
 #          --rehearse      a rehearsal of the console path: a t3.micro for at most 30 minutes that runs the guest script in
 #                          dry mode (no build, no model), prints a console-sized evidence payload and powers itself off. A few
 #                          cents at most. It proves start marker, result block, evidence transport, poweroff and the sweep.
@@ -74,6 +77,9 @@ while [ $# -gt 0 ]; do
             shift ;;
         --skip-sg-check) SKIP_SG=1 ;;
         --rehearse) REHEARSE=1 ;;
+        --threads) EC2_THREADS="${2:-}"; shift ;;
+        --budget-usd) EC2_BUDGET_USD="${2:-}"; shift ;;
+        --window-hours) EC2_WINDOW_HOURS="${2:-}"; shift ;;
         -h | --help) awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$0"; exit 0 ;;
         *) echo "launch.sh: unknown argument $1" >&2; exit 2 ;;
     esac
@@ -90,6 +96,13 @@ fi
 [[ $EC2_MAX_MINUTES =~ ^[0-9]+$ ]] && [ "$EC2_MAX_MINUTES" -ge 30 ] && [ "$EC2_MAX_MINUTES" -le 720 ] ||
     die "--max-minutes must be a number from 30 to 720, got [$EC2_MAX_MINUTES]"
 [[ $EC2_TYPE =~ ^[a-z0-9]+\.[a-z0-9]+$ ]] || die "odd instance type [$EC2_TYPE]"
+export EC2_BUDGET_USD EC2_WINDOW_HOURS # read by budget_check in common.sh
+if [ -n "$EC2_PRICE_PER_HOUR" ]; then
+    [[ $EC2_PRICE_PER_HOUR =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v p="$EC2_PRICE_PER_HOUR" 'BEGIN { exit (p > 0) ? 0 : 1 }' ||
+        die "EC2_PRICE_PER_HOUR must be a positive number, got [${EC2_PRICE_PER_HOUR:0:20}]"
+fi
+[[ $EC2_THREADS =~ ^[0-9]+$ ]] && [ "$EC2_THREADS" -ge 1 ] && [ "$EC2_THREADS" -le 512 ] ||
+    die "--threads must be a number from 1 to 512, got [${EC2_THREADS:0:20}]"
 NAME="${NAME:-$EC2_PROJECT_VALUE}"
 [[ $NAME =~ ^[A-Za-z0-9._:/@-]+$ ]] || die "odd Name tag [$NAME] (letters, digits and . _ : / @ - only)"
 [ -z "$AMI" ] || [[ $AMI =~ ^ami-[0-9a-f]+$ ]] || die "odd --ami [$AMI]"
@@ -125,7 +138,7 @@ shutdown -h +@MAX@ >/dev/null 2>&1 || poweroff -f
 ( sleep @BACKSTOP@; poweroff -f ) >/dev/null 2>&1 &
 systemctl disable --now ssh.socket ssh.service >/dev/null 2>&1
 printf 'DGRUN START @RUN@\n' >>/dev/ttyS0
-export DG_RUN_ID=@RUN@ DG_SHA=@SHA@ DG_GRACE_MIN=@GRACE@ DG_MAX_MIN=@MAX@ DG_REPO_URL=@REPO@ DG_INSTANCE_TYPE=@TYPE@ @REHEARSE_ENV@
+export DG_RUN_ID=@RUN@ DG_SHA=@SHA@ DG_GRACE_MIN=@GRACE@ DG_MAX_MIN=@MAX@ DG_REPO_URL=@REPO@ DG_INSTANCE_TYPE=@TYPE@ DG_THREADS=@THREADS@ @REHEARSE_ENV@
 mkdir -p /opt/dg
 EOF
     )"
@@ -136,6 +149,7 @@ EOF
     header="${header//@GRACE@/$EC2_GRACE_MINUTES}"
     header="${header//@REPO@/$EC2_REPO_URL}"
     header="${header//@TYPE@/$EC2_TYPE}"
+    header="${header//@THREADS@/$EC2_THREADS}"
     if [ "$REHEARSE" = 1 ]; then header="${header//@REHEARSE_ENV@/DG_DRY=1 DG_REHEARSE=1}"; else header="${header//@REHEARSE_ENV@/}"; fi
     printf '%s\n' "$header"
     # The two guest scripts travel as one gzip tarball in base64: together they are over EC2's 16 KB user-data limit as
@@ -238,34 +252,68 @@ if [ -n "$LIVE" ]; then
     say "note: an instance of this project is live ($LIVE); --go would refuse"
 fi
 
-# RunInstances fails on its own when the vCPU quota is short, and the dry run does not say so: read the quota first. Unknown is
-# said, never read as enough.
-quota_check() {
-    local need q cpus have
-    case "$EC2_TYPE" in
-        *.nano | *.micro | *.small | *.medium | *.large) need=2 ;;
-        *.xlarge) need=4 ;;
-        *.2xlarge) need=8 ;;
-        *.4xlarge) need=16 ;;
-        *.8xlarge) need=32 ;;
-        *) say "note: the vCPU count of $EC2_TYPE is not known here; the quota is not checked"; return 0 ;;
+# This toolkit's job runs x86_64 only (the Mojo toolchain needs it) and has no NVIDIA driver image yet. RunInstances would
+# fail on an architecture mismatch anyway, at no cost; a GPU type would launch and bill with no use of the card.
+if type_info "$EC2_TYPE"; then
+    case "$ITYPE_ARCH" in
+        x86_64 | None | "") ;;
+        *) die "$EC2_TYPE is $ITYPE_ARCH; this toolkit runs x86_64 only (the Mojo toolchain needs it). Nothing was launched." ;;
     esac
-    if ! q="$(aws --region "$EC2_REGION" service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --query Quota.Value --output text 2>&1)"; then
+    case "$ITYPE_GPU" in
+        None | "") ;;
+        *) die "$EC2_TYPE has a GPU ($ITYPE_GPU) and there is no NVIDIA driver image yet. Nothing was launched." ;;
+    esac
+elif [ "$GO" = 1 ]; then
+    die "cannot read the properties of $EC2_TYPE, so the architecture and GPU checks cannot run. Nothing was launched."
+fi
+# Accelerator families that EC2 does not report as a GPU (Inferentia, Trainium, Gaudi, FPGA) are x86_64 hosts with no use here.
+case "${EC2_TYPE%%.*}" in
+    inf* | trn* | dl* | f1*) die "$EC2_TYPE is an accelerator type this toolkit has no driver for. Nothing was launched." ;;
+esac
+
+# RunInstances fails on its own when the vCPU quota is short, and the dry run does not say so: read the quota first.
+# The quota is per family group (Standard, G and VT, P), and only running instances of the same group count against it.
+# Unknown is said, never read as enough.
+quota_check() {
+    local qinfo code label need q rows have t c th
+    if ! qinfo="$(quota_for_type "$EC2_TYPE")"; then
+        say "note: the vCPU quota family of $EC2_TYPE is not known here; the quota is not checked"
+        return 0
+    fi
+    code="${qinfo%%$'\t'*}"
+    label="${qinfo#*$'\t'}"
+    need="$ITYPE_VCPUS"
+    [[ $need =~ ^[0-9]+$ ]] || { say "note: the vCPU count of $EC2_TYPE is not known here; the quota is not checked"; return 0; }
+    if ! q="$(aws --region "$EC2_REGION" service-quotas get-service-quota --service-code ec2 --quota-code "$code" --query Quota.Value --output text 2>&1)"; then
         say "note: the vCPU quota could not be read (${q:0:100}); RunInstances itself refuses when it is too low"
         return 0
     fi
     [[ $q =~ ^[0-9]+(\.[0-9]+)?$ ]] || { say "note: odd answer reading the vCPU quota [${q:0:60}]"; return 0; }
-    if ! cpus="$(ec2 describe-instances --filters Name=instance-state-name,Values=pending,running \
-        --query 'Reservations[].Instances[].[CpuOptions.CoreCount,CpuOptions.ThreadsPerCore]' --output text 2>&1)"; then
-        say "note: running vCPUs could not be counted (${cpus:0:100}); the quota is $q"
+    if ! rows="$(ec2 describe-instances --filters Name=instance-state-name,Values=pending,running \
+        --query 'Reservations[].Instances[].[InstanceType,CpuOptions.CoreCount,CpuOptions.ThreadsPerCore]' --output text 2>&1)"; then
+        say "note: running vCPUs could not be counted (${rows:0:100}); the quota is $q"
         return 0
     fi
-    have="$(awk '{ n += $1 * $2 } END { printf "%d", n }' <<<"$cpus")"
-    say "vCPU quota (running on-demand standard): $q, running now: $have, this run needs $need"
+    have=0
+    while read -r t c th; do
+        [[ $c =~ ^[0-9]+$ && $th =~ ^[0-9]+$ ]] || continue
+        [ "$(quota_for_type "$t" 2>/dev/null | cut -f1)" = "$code" ] || continue
+        have=$((have + c * th))
+    done <<<"$rows"
+    say "vCPU quota (running on-demand $label): $q, running now: $have, this run needs $need"
     awk -v q="$q" -v h="$have" -v n="$need" 'BEGIN { exit (q - h >= n) ? 0 : 1 }' ||
         die "not enough vCPU quota: $q allowed, $have running, $need needed. Ask for a quota increase or stop something first. Nothing was launched."
 }
 quota_check
+
+if [ -z "$EC2_PRICE_PER_HOUR" ]; then
+    if PRICE_FOUND="$(price_lookup "$EC2_TYPE")"; then
+        EC2_PRICE_PER_HOUR="$PRICE_FOUND"
+    else
+        say "note: the price of $EC2_TYPE could not be read from the Pricing API"
+    fi
+fi
+budget_check "$(effective_price)" "$EC2_MAX_MINUTES"
 
 HOURS="$(awk -v m="$EC2_MAX_MINUTES" 'BEGIN { printf "%.2f", m / 60 }')"
 say "plan: run $RUN_ID, name $NAME, $EC2_TYPE, $AMI, $SUBNET (${VPC:-vpc not looked up}), sg ${SG:-new}, ${EC2_DISK_GB} GB gp3 root ($ROOT_DEV)"
@@ -348,18 +396,24 @@ if [ -z "$SG" ]; then
     [[ $SG =~ ^sg-[0-9a-f]+$ ]] || die "odd security group id [${SG:0:100}]"
     say "security group $SG: no inbound rule (the default outbound rule stays)"
 fi
-DEADLINE=$(($(date +%s) + EC2_MAX_MINUTES * 60))
+LAUNCH_AT="$(date +%s)"
+DEADLINE=$((LAUNCH_AT + EC2_MAX_MINUTES * 60))
 {
     echo "RUN_ID=$RUN_ID"
     echo "ACCOUNT=$CALLER_ACCOUNT"
     echo "REGION=$EC2_REGION"
     echo "TYPE=$EC2_TYPE"
+    echo "PRICE_PER_HOUR=$(effective_price)"
+    echo "THREADS=$EC2_THREADS"
     echo "SG_ID=$SG"
     echo "SHA=$SHA"
     echo "DEADLINE_EPOCH=$DEADLINE"
-    echo "LAUNCH_EPOCH=$(date +%s)"
+    echo "LAUNCH_EPOCH=$LAUNCH_AT"
 } >"$EC2_STATE_DIR/$RUN_ID.env"
 printf '%s\n' "$RUN_ID" >"$EC2_STATE_DIR/latest"
+# The row opens before the call that creates the instance: a run-instances that fails after EC2 made the instance still
+# bills, and an open row is the conservative state (kill.sh closes it once nothing is live).
+ledger_open "$RUN_ID" "$EC2_TYPE" "$(effective_price)" "$LAUNCH_AT" "$EC2_MAX_MINUTES"
 
 mapfile -t ARGS < <(launch_args "$SG")
 IID="$(ec2 run-instances "${ARGS[@]}" --query 'Instances[0].InstanceId' --output text 2>&1)" ||

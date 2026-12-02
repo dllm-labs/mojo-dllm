@@ -6,6 +6,7 @@
       "Effect": "Allow",
       "Action": [
         "ec2:DescribeInstances",
+        "ec2:DescribeInstanceTypes",
         "ec2:DescribeImages",
         "ec2:DescribeVpcs",
         "ec2:DescribeSubnets",
@@ -14,6 +15,18 @@
       ],
       "Resource": "*",
       "Condition": { "StringEquals": { "aws:RequestedRegion": "us-east-2" } }
+    },
+    {
+      "Sid": "ReadTheVcpuQuota",
+      "Effect": "Allow",
+      "Action": "servicequotas:GetServiceQuota",
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadThePriceList",
+      "Effect": "Allow",
+      "Action": "pricing:GetProducts",
+      "Resource": "*"
     },
     {
       "Sid": "ResolveUbuntuAmiPointer",
@@ -31,7 +44,7 @@
           "aws:RequestedRegion": "us-east-2",
           "aws:RequestTag/Project": "mojo-dllm-cpu-parity"
         },
-        "StringLike": { "ec2:InstanceType": ["m7i.4xlarge", "m7i.8xlarge", "r7i.2xlarge", "r7i.4xlarge", "c7i.8xlarge"] },
+        "StringLike": { "ec2:InstanceType": ["m6a.4xlarge", "m6i.4xlarge", "m7a.4xlarge", "m7a.16xlarge", "m7i.4xlarge", "m7i.8xlarge", "m7i.16xlarge", "m8a.4xlarge", "m8i.4xlarge", "c7i.xlarge", "c7i.2xlarge", "c7i.4xlarge", "c7i.8xlarge", "m7i.2xlarge", "r7i.2xlarge", "r7i.4xlarge"] },
         "ForAllValues:StringEquals": { "aws:TagKeys": ["Name", "Project", "mojo-dllm-run"] }
       }
     },

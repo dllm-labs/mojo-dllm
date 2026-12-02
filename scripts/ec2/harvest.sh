@@ -33,6 +33,7 @@ if [ -z "$RUN" ]; then
 fi
 [[ $RUN =~ ^[A-Za-z0-9._-]+$ ]] || { echo "harvest.sh: odd run id [$RUN]" >&2; exit 2; }
 ENVF="$EC2_STATE_DIR/$RUN.env"
+load_run_env "$RUN"
 DEADLINE=""
 LAUNCHED=""
 if [ -f "$ENVF" ]; then

@@ -6,6 +6,9 @@
 #   console.txt        what get-console-output prints
 #   groups (file)      security group ids that "exist" with our tag
 #   sgperms (file)     JSON the inbound-rules query of a reused group prints ("FAIL" makes the call fail)
+#   itype (file)       what describe-instance-types prints: arch, default vCPUs, first GPU name (tab separated); "FAIL" makes the call fail
+#   price.json (file)  the PriceList[0] JSON document pricing get-products prints ("FAIL" makes the call fail)
+#   cpuopts (file)     running instances for the quota check: type, cores, threads per core, one line each
 # STUB_DENY_OPS: space-separated op names that answer UnauthorizedOperation in mode denied (default RunInstances).
 set -u
 d="${STUB_DIR:?STUB_DIR not set}"
@@ -123,7 +126,12 @@ case "$svc" in
             describe-images)
                 if has "RootDeviceName"; then echo "/dev/sda1"; else echo "ami-0123456789abcdef0"; fi
                 ;;
-            describe-instance-types) echo "m7i.4xlarge" ;;
+            describe-instance-types)
+                # arch, default vCPUs, first GPU name: one tab-separated line, as --output text prints the list
+                it="$(cat "$d/itype" 2>/dev/null || printf 'x86_64\t16\tNone')"
+                if [ "$it" = FAIL ]; then echo "An error occurred (UnauthorizedOperation) when calling the DescribeInstanceTypes operation" >&2; exit 254; fi
+                printf '%s\n' "$it"
+                ;;
             create-tags) : ;;
             *) echo "stub aws: unhandled ec2 $sub" >&2; exit 99 ;;
         esac
@@ -153,6 +161,13 @@ case "$svc" in
             exit 254
         fi
         cat "$d/quota" 2>/dev/null || echo "32.0"
+        ;;
+    pricing)
+        if [ "$(cat "$d/price.json" 2>/dev/null)" = FAIL ]; then
+            echo "An error occurred (AccessDeniedException) when calling the GetProducts operation: nope" >&2
+            exit 254
+        fi
+        cat "$d/price.json" 2>/dev/null || echo None
         ;;
     configure)
         case "$sub" in

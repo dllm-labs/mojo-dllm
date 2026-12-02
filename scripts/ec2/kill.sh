@@ -64,6 +64,17 @@ if [ "$SWEEP_ONLY" = 0 ]; then
         nap
     done
     if [ -z "$LIVE_NOW" ]; then
+        # The instance is gone: stop the meter in the ledger. A run that powered itself off earlier is closed at this
+        # moment, so its recorded cost can only be too high, never too low.
+        # Only in the region the run was launched in: a sweep of another region sees no instance and proves nothing.
+        for r in ${RUN:-$(ledger_open_runs)}; do
+            reg="$(sed -n 's/^REGION=//p' "$EC2_STATE_DIR/$r.env" 2>/dev/null | tail -n 1)"
+            if [ -n "$reg" ] && [ "$reg" != "$EC2_REGION" ]; then
+                say "!! ledger row $r stays open: the run was launched in $reg and this sweep looked in $EC2_REGION" >&2
+            else
+                ledger_close "$r"
+            fi
+        done
         for ((i = 1; i <= EC2_TERM_POLLS; i++)); do
             VOLS="$(tagged_volumes "$KEY" "$VAL")" || break
             [ -z "$VOLS" ] && break

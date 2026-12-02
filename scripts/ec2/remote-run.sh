@@ -60,6 +60,33 @@ say() {
 }
 res() { printf '%s\n' "$1" >>"$RES"; }
 
+# isa_line: the vector flags that decide which kernel a CPU runs (mojo-dllm's VNNI or pmaddubsw path, llama.cpp's repack
+# variant), in a fixed order, so results from different chips read the same way. DG_CPUINFO replaces /proc/cpuinfo (tests).
+isa_line() {
+    local f present="" flags
+    flags=" $(sed -n 's/^flags[[:space:]]*:[[:space:]]*//p' "${DG_CPUINFO:-/proc/cpuinfo}" | head -n 1) "
+    for f in avx2 avx512f avx512_vnni avx_vnni avx512_bf16 amx_tile amx_int8 amx_bf16; do
+        [[ $flags == *" $f "* ]] && present+="$f "
+    done
+    if [ -n "$present" ]; then printf 'isa: %s\n' "${present% }"; else printf 'isa: none of the tracked flags\n'; fi
+}
+
+# topology_line: sockets, cores, threads per core and NUMA nodes, which is what a thread count means on this machine.
+# DG_LSCPU_CMD replaces lscpu (tests).
+topology_line() {
+    local out s c t n
+    out="$("${DG_LSCPU_CMD:-lscpu}" 2>/dev/null)" || { echo "topology: unknown"; return 0; }
+    s="$(sed -n 's/^Socket(s): *//p' <<<"$out" | head -n 1)"
+    c="$(sed -n 's/^Core(s) per socket: *//p' <<<"$out" | head -n 1)"
+    t="$(sed -n 's/^Thread(s) per core: *//p' <<<"$out" | head -n 1)"
+    n="$(sed -n 's/^NUMA node(s): *//p' <<<"$out" | head -n 1)"
+    if [ -n "$s" ] && [ -n "$c" ] && [ -n "$t" ] && [ -n "$n" ]; then
+        printf 'topology: sockets=%s cores_per_socket=%s threads_per_core=%s numa_nodes=%s\n' "$s" "$c" "$t" "$n"
+    else
+        echo "topology: unknown"
+    fi
+}
+
 # Everything below reaches shell arithmetic or a command line, and arithmetic runs text such as a[$(cmd)]. Refuse
 # anything but plain numbers, a plain run id and a 40-hex sha before the first use.
 validate_env() {
@@ -67,6 +94,10 @@ validate_env() {
     for v in DG_THREADS DG_GRACE_MIN DG_MAX_MIN DG_NAP DG_PASS_TIMEOUT DG_BUDGET_MARGIN; do
         [[ ${!v} =~ ^[0-9]+$ ]] || { con "DGERR $v is not a number: ${!v:0:40}"; return 1; }
     done
+    [ "$DG_THREADS" -ge 1 ] || { con "DGERR DG_THREADS must be at least 1"; return 1; }
+    local cpus
+    cpus="$(nproc)"
+    [ "$DG_THREADS" -le "$cpus" ] || DG_THREADS="$cpus" # more threads than CPUs only adds contention
     [[ $DG_RUN_ID =~ ^[A-Za-z0-9._-]+$ ]] || { con "DGERR odd DG_RUN_ID: ${DG_RUN_ID:0:40}"; return 1; }
     [[ $DG_SHA =~ ^[0-9a-f]{40}$ ]] || { con "DGERR odd DG_SHA: ${DG_SHA:0:50}"; return 1; }
     return 0
@@ -385,9 +416,8 @@ main() {
     res "sha: $DG_SHA"
     res "instance type: $DG_INSTANCE_TYPE, threads: $DG_THREADS"
     res "cpu: $(lscpu 2>/dev/null | sed -n 's/^Model name: *//p' | head -n 1)"
-    local cpuinfo
-    cpuinfo="$(</proc/cpuinfo)"
-    [[ $cpuinfo == *avx512_vnni* ]] && res "avx512_vnni: yes" || res "avx512_vnni: no"
+    res "$(isa_line)"
+    res "$(topology_line)"
     dl_start
     phase_pkgs
     phase_clone
