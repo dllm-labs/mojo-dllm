@@ -104,7 +104,7 @@ claims() {
         timeout 300 uv run --frozen --only-group fixtures python scripts/check_weights.py --self-test
 }
 ec2_selftest() {
-    # A stub `aws`: no account, no network. The fixtures group gives it numpy for the real bench/dg_candidate.py.
+    # A stub `aws`: no account, no network. The fixtures group gives its contract check numpy.
     need uv && uv run --frozen --only-group fixtures bash scripts/ec2/selftest.sh
 }
 fixtures_match() {
