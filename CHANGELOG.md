@@ -8,6 +8,10 @@ semantic versioning (0.y: minor bumps may break things).
 
 ### Added
 
+- `scripts/ec2/` runs the DiffusionGemma-26B CPU parity on one temporary EC2 instance and terminates the instance when
+  the result is in: `launch.sh` (dry run by default, `--rehearse` for a cheap transport check), `harvest.sh`,
+  `results.sh`, `kill.sh`, and a self-test with a stub `aws` that CI runs. [Cloud parity runs](docs/cloud-parity.md)
+  describes the cost, the safety layers and how to submit a result.
 - `./mojo-dllm doctor --json` prints the doctor's checks as one line of JSON for scripts and agents, with a `schema`
   number, an overall `ok` and one entry per check (`id`, `status`, `detail`, `fix`). The exit status is the text
   report's, and a misspelled option such as `--jsno` or `--jsonx` is refused with exit 2 (issue #116, pull request #300).
