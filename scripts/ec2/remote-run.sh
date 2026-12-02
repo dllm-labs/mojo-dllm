@@ -30,12 +30,16 @@ DG_NO_POWEROFF="${DG_NO_POWEROFF:-0}"
 DG_REHEARSE="${DG_REHEARSE:-0}" # with DG_DRY=1: really power off, and ship a console-sized evidence payload (launch.sh --rehearse)
 DONE=0
 STEM=diffusiongemma-26B-A4B-it-Q4_K_M
-MODEL_URL="https://huggingface.co/unsloth/diffusiongemma-26B-A4B-it-GGUF/resolve/main/$STEM.gguf"
+# The measured bound (bench/checks/2026-11-05-dg-sensitivity.json) pins the model by this repository, revision and LFS oid.
+MODEL_REPO=unsloth/diffusiongemma-26B-A4B-it-GGUF
+MODEL_REVISION=f4183a2c7a354128d02545752303c4354d165bf0
+MODEL_URL="https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/$STEM.gguf"
 MODEL_BYTES=16806810208
 MODEL_SHA256=24523b6c833c9ce9f5f34f9b333ab1517d73d6f1e76a103645353114c8028bc5
 REPO="$DG_WORK/repo"
 LLAMA="$DG_WORK/llama.cpp-dg"
 MODEL="$DG_WORK/models/$STEM.gguf"
+PROVENANCE="$DG_WORK/models/$STEM.provenance.json"
 OUT="$REPO/build/dg-parity/$STEM"
 UV="${DG_UV:-/opt/uvenv/bin/uv}"
 DL_STATE=none # none, running or finished: the model download that starts beside the toolchain steps
@@ -263,6 +267,15 @@ phase_model() {
     res "model sha256: $got"
 }
 
+# The identity parity.py records for the model. With this file it records the repository, revision and LFS oid, which is what
+# the measured bound holds; without it it records a sha256 and the compare refuses ("model_identity differs"). Size and sha256
+# were checked by phase_model, which a failure there ends before this phase runs.
+write_provenance() {
+    mkdir -p "$(dirname "$PROVENANCE")" || fail "cannot create the model folder"
+    printf '{"repository": "%s", "revision": "%s", "filename": "%s.gguf", "declared_hf_lfs_oid": "%s", "verified_bytes": %s}\n' \
+        "$MODEL_REPO" "$MODEL_REVISION" "$STEM" "$MODEL_SHA256" "$MODEL_BYTES" >"$PROVENANCE" || fail "cannot write $PROVENANCE"
+}
+
 # The binary has to come from the sha this run was asked to test: its stamp is the first 12 characters of it.
 check_stamp() {
     local ver
@@ -285,8 +298,9 @@ phase_build() {
 phase_reference() {
     cd "$REPO" 2>/dev/null || [ "$DG_DRY" = 1 ] || fail "cannot enter $REPO"
     local t0=$SECONDS
+    [ "$DG_DRY" = 1 ] || write_provenance
     step reference-outputs "$UV" run --frozen --only-group fixtures python bench/parity.py \
-        --arch diffusion-gemma --phase ref --model "$MODEL" --llama-src "$LLAMA" --threads "$DG_THREADS"
+        --arch diffusion-gemma --phase ref --model "$MODEL" --model-provenance "$PROVENANCE" --llama-src "$LLAMA" --threads "$DG_THREADS"
     res "reference phase: $((SECONDS - t0)) s"
     [ "$DG_DRY" = 1 ] && return 0
     res "mojo-dllm binary sha256: $(sha256sum build/mojo-dllm | cut -c1-16)"

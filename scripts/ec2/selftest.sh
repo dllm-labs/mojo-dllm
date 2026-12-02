@@ -601,6 +601,21 @@ rrun DG_SOURCE_ONLY=1 ORDER="$T/order.txt" bash -c '. "$0"; : >"$ORDER"
     main' "$RR"
 eq "remote main: the phases run in protocol order" "$(tr '\n' ' ' <"$T/order.txt")" "dl_start phase_pkgs phase_clone phase_build phase_model phase_reference phase_mojo phase_compare finish complete "
 
+# the model identity: the measured bound pins the Hugging Face revision and LFS oid, so the guest downloads that revision and
+# hands the reference phase a provenance file (without it parity.py records a sha256 identity and compare refuses on every chip)
+rrun DG_SOURCE_ONLY=1 bash -c '. "$0"; echo "$MODEL_URL"' "$RR"
+has "provenance: the model comes from the pinned revision" "$OUT" "/resolve/f4183a2c7a354128d02545752303c4354d165bf0/"
+hasnt "provenance: and not from a moving branch" "$OUT" "/resolve/main/"
+rrun DG_SOURCE_ONLY=1 bash -c '. "$0"; write_provenance; cat "$PROVENANCE"' "$RR"
+eq "provenance: the file carries what parity.py reads" "$(python3 -I -c 'import json,sys; d=json.loads(sys.stdin.read()); print(sorted(d), d["repository"], d["revision"], d["filename"], d["declared_hf_lfs_oid"], d["verified_bytes"])' <<<"$OUT" 2>&1)" "['declared_hf_lfs_oid', 'filename', 'repository', 'revision', 'verified_bytes'] unsloth/diffusiongemma-26B-A4B-it-GGUF f4183a2c7a354128d02545752303c4354d165bf0 diffusiongemma-26B-A4B-it-Q4_K_M.gguf 24523b6c833c9ce9f5f34f9b333ab1517d73d6f1e76a103645353114c8028bc5 16806810208"
+rm -rf "$T/rrwork" "$T/rr.console" "$T/rr.log" "$T/uv.log"
+mkdir -p "$T/rrwork/repo"
+run env DG_SOURCE_ONLY=1 DG_NO_POWEROFF=1 DG_CONSOLE="$T/rr.console" DG_WORK="$T/rrwork" DG_LOG="$T/rr.log" DG_RUN_ID=r1 DG_SHA="$SHA" \
+    DG_UV="$T/uvbin/uv" STUB_UV_LOG="$T/uv.log" DG_GRACE_MIN=0 DG_THREADS=2 DG_MAX_MIN=240 \
+    bash -c '. "$0"; cd "$REPO"; phase_reference; DONE=1' "$RR"
+has "provenance: the reference phase is given the provenance file" "$(cat "$T/uv.log")" "--model-provenance $T/rrwork/models/diffusiongemma-26B-A4B-it-Q4_K_M.provenance.json"
+eq "provenance: and the reference phase writes it first" "$([ -s "$T/rrwork/models/diffusiongemma-26B-A4B-it-Q4_K_M.provenance.json" ] && echo written || echo missing)" written
+
 # the model download beside the build
 rrun DG_SOURCE_ONLY=1 bash -c '. "$0"; (exit 0) & DL_PID=$!; DL_STATE=running; sleep 0.3; dl_poll; echo "state=$DL_STATE"' "$RR"
 has "download: a finished download is noticed before the next step" "$OUT" "state=finished"

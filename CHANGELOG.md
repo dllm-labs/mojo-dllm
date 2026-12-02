@@ -34,6 +34,13 @@ semantic versioning (0.y: minor bumps may break things).
   prompt word together with `--prompt-file` is a usage error, and a missing file or a directory stops the launcher
   before it builds the binary or downloads a model.
 
+### Fixed
+
+- `scripts/ec2/remote-run.sh` downloads the pinned Hugging Face revision of the DiffusionGemma model and passes its
+  provenance to the reference phase. Before, the reference recorded a sha256 identity, the measured bound holds the
+  repository, revision and LFS oid, and the compare refused every EC2 result with `model_identity differs from the
+  measured DiffusionGemma artifact`.
+
 ## [0.3.0] - 2026-11-24
 
 ### Added
