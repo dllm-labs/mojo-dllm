@@ -134,7 +134,7 @@ if [ "$mode" = full ]; then
         step "GPU tests (count pinned)" bash scripts/run-gpu-tests.sh
     else
         # CI builds the suite on its GPU-less runner; so does a machine without a GPU.
-        step "GPU test suite builds" bash scripts/build.sh tests/gpu/test_gpu.mojo build/tests/test_gpu
+        step "GPU test suite builds" bash scripts/build-gpu-tests.sh
         RESULTS+=("SKIP  GPU tests (no NVIDIA GPU on this machine; nothing was checked)")
     fi
     step "shellcheck" shell_lint

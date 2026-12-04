@@ -1,0 +1,12 @@
+--- a/src/mojo_dllm/gpu/kernels.mojo
++++ b/src/mojo_dllm/gpu/kernels.mojo
+@@ -1042,9 +1042,8 @@
+                     acc[nt * 4 + 0] += ws0 * q[0] * Float32(c[0]) + wm0 * q[1]
+                     acc[nt * 4 + 1] += ws0 * q[2] * Float32(c[1]) + wm0 * q[3]
+                     acc[nt * 4 + 2] += ws1 * q[0] * Float32(c[2]) + wm1 * q[1]
+                     acc[nt * 4 + 3] += ws1 * q[2] * Float32(c[3]) + wm1 * q[3]
+-        barrier()
+     _store_tile[BN](acc, dst, Int(ldo), r0, t0, n_rows, n_tok, warp, g, t)
+
+
+ @always_inline
