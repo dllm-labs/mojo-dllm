@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Protocol, TextIO
 
 from launcher.errors import LauncherError
-from launcher.hub import snapshot_revision
+from launcher.hub import cached_repos, snapshot_revision
 from launcher.ui import human_size
 from launcher.verified import VerifiedStore
 
@@ -75,6 +75,43 @@ def parse_model_ref(text: str) -> ModelRef:
 def _has_quant(name: str, quant: str) -> bool:
     # "_" may precede a quant (m_Q5_K_M) but not follow it: Q4_K is not Q4_K_S.
     return re.search(rf"(?<![A-Za-z0-9]){re.escape(quant)}(?![A-Za-z0-9_])", name, re.I) is not None
+
+
+_QUANT = re.compile(r"(?<![A-Za-z0-9])((?:IQ|Q)[0-9][A-Za-z0-9_]*|BF16|F16|F32)(?=\.gguf$)", re.I)
+
+
+def quant_of(filename: str) -> str:
+    """The quant named at the end of a GGUF file name (m.Q4_K_M.gguf gives Q4_K_M), or "?" when it names none."""
+    match = _QUANT.search(filename)
+    return match.group(1).upper() if match else "?"
+
+
+@dataclass(frozen=True)
+class CachedModel:
+    repo: str
+    filename: str
+    path: Path
+    size: int
+    quant: str
+    verified: bool
+
+
+def list_cached(hub: Hub, store: VerifiedStore) -> list[CachedModel]:
+    """Every GGUF file in the Hugging Face cache, sorted by (repo, filename).
+
+    Pass a hub built with offline=True, so that list_files reads the cache and never the network. A file name
+    that two revisions hold gives one entry, the newest revision's.
+    """
+    models = []
+    for repo in cached_repos(hub.cache_dir):
+        for filename in sorted(hub.list_files(repo)):
+            path = hub.cached_path(repo, filename)
+            if path is None:
+                continue
+            models.append(
+                CachedModel(repo, filename, path, path.stat().st_size, quant_of(filename), store.is_verified(path))
+            )
+    return sorted(models, key=lambda m: (m.repo, m.filename))
 
 
 def pick_gguf(files: Sequence[str], quant: str | None) -> str:

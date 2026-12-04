@@ -24,6 +24,17 @@ def hf_cache_dir(env: Mapping[str, str], home: Path) -> Path:
     return base / "huggingface" / "hub"
 
 
+def cached_repos(cache_dir: Path) -> list[str]:
+    """The model repos the cache holds, as owner/name, sorted. Dataset and space folders are not models."""
+    repos = []
+    for folder in cache_dir.glob("models--*"):
+        # The inverse of Hub._snapshots: models--owner--name, split once at the first "--".
+        owner, _, name = folder.name.removeprefix("models--").partition("--")
+        if folder.is_dir() and owner and name:
+            repos.append(f"{owner}/{name}")
+    return sorted(repos)
+
+
 def offline_requested(flag: bool, env: Mapping[str, str]) -> bool:
     return flag or env.get("HF_HUB_OFFLINE", "").upper() in {"1", "ON", "YES", "TRUE"}
 
