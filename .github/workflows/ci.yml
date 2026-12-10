@@ -130,7 +130,7 @@ jobs:
       # Here it must still build, and --device gpu must fail with a message
       # rather than a crash.
       - name: GPU test suite builds
-        run: bash scripts/build.sh tests/gpu/test_gpu.mojo build/tests/test_gpu
+        run: bash scripts/build-gpu-tests.sh
 
       - name: GPU test count matches its pin
         # The runner cannot run the suite, so a test added without re-pinning, or a file that stops defining
