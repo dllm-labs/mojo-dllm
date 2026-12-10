@@ -16,6 +16,7 @@ Outputs (deterministic, seed 1234 unless noted):
   tests/fixtures/tiny-llada.gguf   2-layer LLaDA-shaped model, hidden 256, vocab 512
   tests/fixtures/tiny-llada.expected.f32
                                    numpy reference logits for TINY_TOKENS, row-major [L, vocab]
+  tests/fixtures/tiny-llada-chat.gguf tiny LLaDA weights plus a synthetic byte-level BPE tokenizer
   tests/fixtures/tiny-dream.gguf   2-layer Dream-shaped model (GQA, QKV bias) and its numpy logits
   tests/fixtures/tiny-dream.expected.f32
   tests/fixtures/malformed/        one-byte-damaged GGUF headers and metadata, separate seed 330032
@@ -173,22 +174,27 @@ def rope_norm(x: np.ndarray, theta: float) -> np.ndarray:
     return out.astype(np.float32)
 
 
+def tiny_llada_metadata(w: GGUFWriter) -> None:
+    c = TINY
+    w.add_uint32("llada.block_count", c["layers"])
+    w.add_uint32("llada.context_length", 4096)
+    w.add_uint32("llada.embedding_length", c["hidden"])
+    w.add_uint32("llada.feed_forward_length", c["ffn"])
+    w.add_uint32("llada.attention.head_count", c["heads"])
+    w.add_float32("llada.attention.layer_norm_rms_epsilon", TINY_EPS)
+    w.add_float32("llada.rope.freq_base", TINY_THETA)
+    w.add_uint32("llada.rope.dimension_count", c["head_dim"])
+    w.add_uint32("llada.vocab_size", c["vocab"])
+    w.add_bool("llada.attention.causal", False)
+    w.add_uint32("tokenizer.ggml.mask_token_id", c["mask"])
+
+
 def tiny_llada() -> None:
     c = TINY
     h, f, v = c["hidden"], c["ffn"], c["vocab"]
     rng = stream(TINY_LLADA_SKIP)
     w = GGUFWriter(str(OUT / "tiny-llada.gguf"), "llada")
-    w.add_uint32("llada.block_count", c["layers"])
-    w.add_uint32("llada.context_length", 4096)
-    w.add_uint32("llada.embedding_length", h)
-    w.add_uint32("llada.feed_forward_length", f)
-    w.add_uint32("llada.attention.head_count", c["heads"])
-    w.add_float32("llada.attention.layer_norm_rms_epsilon", TINY_EPS)
-    w.add_float32("llada.rope.freq_base", TINY_THETA)
-    w.add_uint32("llada.rope.dimension_count", c["head_dim"])
-    w.add_uint32("llada.vocab_size", v)
-    w.add_bool("llada.attention.causal", False)
-    w.add_uint32("tokenizer.ggml.mask_token_id", c["mask"])
+    tiny_llada_metadata(w)
 
     weights: dict[str, np.ndarray] = {}
 
@@ -251,6 +257,45 @@ def tiny_llada() -> None:
     logits = (x @ weights["output.weight"].T).astype(np.float32)
     logits.tofile(OUT / "tiny-llada.expected.f32")
     print("tiny logits std", float(logits.std()), "argmax", logits.argmax(-1).tolist())
+
+
+def tiny_llada_chat() -> None:
+    """Reuse the tiny model's tensors and give every embedding row a tokenizer ID."""
+    byte_tokens = []
+    extra = 256
+    for byte in range(256):
+        if 33 <= byte <= 126 or 161 <= byte <= 172 or 174 <= byte <= 255:
+            byte_tokens.append(chr(byte))
+        else:
+            byte_tokens.append(chr(extra))
+            extra += 1
+    normal = byte_tokens + ["hi", "us", "er", "user"]
+    control = ["<|startoftext|>", "<|endoftext|>", "<|start_header_id|>", "<|end_header_id|>", "<|eot_id|>"]
+    reserved = [f"<|reserved_{i}|>" for i in range(len(normal) + len(control), TINY["mask"])]
+    tokens = normal + control + reserved + ["<|mdm_mask|>"]
+    types = [1] * len(normal) + [3] * len(control) + [5] * len(reserved) + [3]
+
+    base = GGUFReader(str(OUT / "tiny-llada.gguf"))
+    w = GGUFWriter(str(OUT / "tiny-llada-chat.gguf"), "llada")
+    tiny_llada_metadata(w)
+    w.add_string("tokenizer.ggml.model", "gpt2")
+    w.add_string("tokenizer.ggml.pre", "bailingmoe")
+    w.add_array("tokenizer.ggml.tokens", tokens)
+    w.add_array("tokenizer.ggml.token_type", types)
+    w.add_array("tokenizer.ggml.merges", ["h i", "u s", "e r", "us er"])
+    w.add_uint32("tokenizer.ggml.bos_token_id", 260)
+    w.add_uint32("tokenizer.ggml.eos_token_id", 261)
+    w.add_bool("tokenizer.ggml.add_bos_token", True)
+    for tensor in base.tensors:
+        data = np.array(tensor.data)
+        if tensor.tensor_type == Q.F32:
+            w.add_tensor(tensor.name, data)
+        else:
+            w.add_tensor(tensor.name, data, raw_shape=data.shape, raw_dtype=tensor.tensor_type)
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
 
 
 DREAM: dict[str, int] = dict(vocab=512, hidden=256, heads=4, kv_heads=2, head_dim=64, ffn=512, layers=2, mask=510)
@@ -1048,6 +1093,7 @@ def generate_all() -> None:
     """Every fixture, in dependency order: gemma4_tiny and gpt2_tiny come last because they read nothing earlier."""
     kquants()
     tiny_llada()
+    tiny_llada_chat()
     tiny_dream()
     malformed()
     dequant_types()

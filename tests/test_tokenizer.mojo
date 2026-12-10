@@ -225,6 +225,24 @@ def test_special_ids() raises:
     assert_equal(tok.vocab_size(), 126464)
 
 
+def test_tiny_fixture_tokenizer_fits_the_tiny_model() raises:
+    var g = GGUFFile(FIX + "tiny-llada-chat.gguf")
+    var vocab_size = g.get_int("llada.vocab_size")
+    assert_equal(len(g.get_str_array("tokenizer.ggml.tokens")), vocab_size)
+    var tok = Tokenizer(g)
+    assert_equal(tok.vocab_size(), vocab_size)
+    assert_equal(tok.vocab_size(), 512)
+    assert_equal(tok.mask_id, 511)
+    assert_equal(tok.decode([511], skip_special=False), "<|mdm_mask|>")
+    assert_equal(tok.bos_id, 260)
+    assert_equal(tok.eos_id, 261)
+    assert_equal(tok.eot_id, 264)
+    var ids = tok.encode("hi")
+    assert_equal(len(ids), 1)
+    assert_equal(ids[0], 256)
+    assert_equal(tok.decode(ids), "hi")
+
+
 def test_classify() raises:
     var uc = UnicodeClasses()
     assert_equal(uc.classify(65), C_LETTER)

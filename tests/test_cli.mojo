@@ -769,6 +769,34 @@ def test_runtime_failure_exits_one() raises:
     assert_equal(execute(["mojo-dllm", "inspect", "tests/fixtures"]), 1)
 
 
+def test_run_and_tokenize_work_on_the_tiny_tokenizer_fixture() raises:
+    var model = "tests/fixtures/tiny-llada-chat.gguf"
+    assert_equal(
+        execute(["mojo-dllm", "tokenize", "--model", model, "--prompt", "hi"]),
+        0,
+    )
+    assert_equal(
+        execute(
+            [
+                "mojo-dllm",
+                "run",
+                "--model",
+                model,
+                "--prompt",
+                "hi",
+                "--max-tokens",
+                "4",
+                "--steps",
+                "4",
+                "--threads",
+                "1",
+                "--json",
+            ]
+        ),
+        0,
+    )
+
+
 def test_integer_flags_name_the_flag_and_the_value() raises:
     var base = List[String](["--model", "m", "--prompt", "p"])
     for flag in List[String](

@@ -237,6 +237,7 @@ tiny-diffusion-gemma.p9.case
 tiny-diffusion-gemma.p9sc.case
 tiny-dream.expected.f32
 tiny-dream.gguf
+tiny-llada-chat.gguf
 tiny-llada.expected.f32
 tiny-llada.gguf
 unsupported-embedding.gguf
