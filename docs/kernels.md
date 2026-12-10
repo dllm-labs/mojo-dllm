@@ -181,19 +181,18 @@ tensors) that is 74.6 MB (71.2 MiB) more device memory.
 **Tile width per call.** The default rule minimizes token tiles, breaking
 ties toward the narrower width. RTX Blackwell (compute capability major 12)
 uses a shape-aware rule for Q4_K: start from that default, then choose the
-narrowest width that does not increase the estimated number of block waves
-across the device's SMs. The estimate assumes one resident block per SM;
-it is a dispatch heuristic, not an occupancy measurement. It can trade more
-blocks for less work within each block when a wide GPU has spare parallelism.
+narrowest of 32, 40, 56, 64 and 80 tokens that fits within the default
+tile's wave count across the device's SMs. The estimate assumes one resident
+block per SM. A narrower tile can use spare SMs to do less work per block.
 Other device families keep their existing rule. The SM count is read
 when activation buffers are created, not on every GEMM call.
 
-The LM head's small row count still uses the narrow tile. The available token
-widths remain 32, 64 and 80; 80 is the widest whose shared memory fits the
-48 KiB static allocation limit. Weight layout, activation quantization and
-accumulation order are unchanged. Token tiles of one weight tile run back to
-back, so they read it through L2. The exact cross-width GPU test also covers
-ragged token counts and partial weight-row tiles.
+The LM head's small token count still uses the narrow tile. Q4_K on other
+device families uses widths 32, 64 and 80. The 80-token tile is the widest
+whose shared memory fits the 48 KiB static allocation limit. Weight layout,
+activation quantization and accumulation order are unchanged. Token tiles
+of one weight tile run back to back, so they read it through L2. The exact
+cross-width GPU test also covers ragged token counts and partial weight-row tiles.
 
 Q6_K on compute capability 12 also offers a 16-token tile for canvases of
 at most 320 tokens. It chooses among widths 16, 32, 64 and 80 by minimizing
