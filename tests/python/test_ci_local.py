@@ -31,6 +31,7 @@ EXPECTED_STEP_IDS = [
     "fixtures",
     "docs",
     "action-pins",
+    "versions",
 ]
 
 
