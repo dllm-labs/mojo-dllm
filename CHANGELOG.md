@@ -6,6 +6,12 @@ semantic versioning (0.y: minor bumps may break things).
 
 ## [Unreleased]
 
+### Added
+
+- The launcher lists the GGUF files in the Hugging Face cache: `cached_repos` names the model repos there, `quant_of`
+  reads the quant from a file name, and `list_cached` pairs each file with its size, quant and whether its sha256 was
+  checked. No command prints the list yet (issue #103).
+
 ## [0.4.0] - 2026-12-06
 
 ### Added
