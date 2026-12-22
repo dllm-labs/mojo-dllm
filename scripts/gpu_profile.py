@@ -246,7 +246,7 @@ def main() -> int:
     )
     out = pathlib.Path(args.out) if args.out else ROOT / "bench" / "profiles" / f"{dt.date.today().isoformat()}-{args.label}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(doc, indent=2) + "\n")
+    out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(dict(kernel_ms_per_forward=doc["kernel_ms_per_forward"], forward_ms=j["forward_ms"],
                           groups={k: v["ms_per_forward"] for k, v in doc["groups"].items()}), indent=1))
     print(f"wrote {out}")
