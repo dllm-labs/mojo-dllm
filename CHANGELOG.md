@@ -128,6 +128,9 @@ semantic versioning (0.y: minor bumps may break things).
 
 ### Added
 
+- Tiny-model generation goldens and sampler schedule checks (#69), CPU smoke and parity evidence for LLaDA-1.5,
+  Dream-Coder and DiffuCoder (#70), and Blackwell Q4_K/Q6_K tile dispatch with exact-output checks (#71, #72). The
+  CPU and GPU test-count pins were updated to cover the added checks.
 - `bench/engines/sglang.py`, an engine for `bench/eval_engine.py` that answers GSM8K through the OpenAI-compatible
   endpoint of a running SGLang server (issue #180): `--engine sglang --base-url URL`, with the declared `--dtype`,
   `--algorithm`, `--checkpoint`, `--max-running-requests` and `--chat-template`. The request has four fields (`model`,
@@ -294,6 +297,7 @@ semantic versioning (0.y: minor bumps may break things).
 
 ### Changed
 
+- CI hardening merged on 2026-11-04 scopes Pages and OIDC permissions to the deploy job (#134), sets a timeout on every CI job (#135), verifies action pins against exact tag refs and rejects branch markers in pin comments (#137, #138), and pins the TruffleHog action and scanner image to release 3.99.8 (#136, #139).
 - A Dream run refuses `--block-length` by name (`--block-length applies to llada only, not dream`) before the model loads (#206).
   Dream has no blocks and never read it; the benchmark, parity, dispatch and profile scripts stopped passing it for Dream in the part 2
   fixes, so the refusal no longer breaks them.
