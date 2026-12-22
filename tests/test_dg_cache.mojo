@@ -45,14 +45,32 @@ def _check(p: Int) raises:
     var tokens = _tokens(p + CANVAS, p)
     var parts = _split(tokens, p)
     var unified = Floats(CANVAS * VOCAB)
-    m.forward(tokens, unified.ptr())
+    m.forward(tokens, unified)
     var cached = Floats(CANVAS * VOCAB)
     m.prefill(parts[0])
-    m.step(parts[1], cached.ptr())
+    m.step(parts[1], cached)
     var n = _differing(unified, cached, CANVAS * VOCAB)
     assert_equal(
         n, 0, "prompt " + String(p) + ": " + String(n) + " logits differ"
     )
+
+
+def test_step_step_sc_and_forward_sc_refuse_a_short_logits_buffer() raises:
+    # #220: one refusal covers the shared _check_logits, which guards step,
+    # step_sc and forward_sc. Each entry point must fail here, not write past
+    # the buffer.
+    var m = _model(200)
+    var tokens = _tokens(9 + CANVAS, 9)
+    var parts = _split(tokens, 9)
+    m.prefill(parts[0])
+    var short = Floats((CANVAS - 1) * VOCAB)
+    with assert_raises(contains=" floats, needs "):
+        m.step(parts[1], short)
+    var prev = Optional[F32Ptr](short.ptr())
+    with assert_raises(contains=" floats, needs "):
+        m.step_sc(parts[1], short, prev, 1.0)
+    with assert_raises(contains=" floats, needs "):
+        m.forward_sc(tokens, short, 1.0)
 
 
 def _rel_error(got: F32Ptr, want: F32Ptr, n: Int) -> Float64:
@@ -86,7 +104,7 @@ def _step_matches_numpy(name: String) raises:
     var m = _model(200)
     var got = Floats(CANVAS * VOCAB)
     m.prefill(parts[0])
-    m.step(parts[1], got.ptr())
+    m.step(parts[1], got)
     var close = 0
     var worst = Float64(0)
     for r in range(CANVAS):
@@ -149,10 +167,10 @@ def test_one_prefill_serves_many_steps() raises:
         for t in canvas:
             full.append(t)
         var cached = Floats(CANVAS * VOCAB)
-        m.step(canvas, cached.ptr())
+        m.step(canvas, cached)
         var other = _model(200)
         var unified = Floats(CANVAS * VOCAB)
-        other.forward(full, unified.ptr())
+        other.forward(full, unified)
         assert_equal(_differing(cached, unified, CANVAS * VOCAB), 0)
 
 
@@ -160,13 +178,13 @@ def test_step_needs_a_prefill_and_the_unified_pass_drops_it() raises:
     var m = _model(64)
     var logits = Floats(CANVAS * VOCAB)
     with assert_raises(contains="run prefill before step"):
-        m.step(_tokens(CANVAS, 1), logits.ptr())
+        m.step(_tokens(CANVAS, 1), logits)
     m.prefill(_tokens(8, 2))
-    m.step(_tokens(CANVAS, 1), logits.ptr())
+    m.step(_tokens(CANVAS, 1), logits)
     # The unified pass overwrites the cache rows, so the prefill is gone.
-    m.forward(_tokens(8 + CANVAS, 4), logits.ptr())
+    m.forward(_tokens(8 + CANVAS, 4), logits)
     with assert_raises(contains="run prefill before step"):
-        m.step(_tokens(CANVAS, 1), logits.ptr())
+        m.step(_tokens(CANVAS, 1), logits)
 
 
 def test_cache_guards() raises:
@@ -182,20 +200,20 @@ def test_cache_guards() raises:
     m.prefill(zero_prompt)
     var zero_canvas = _tokens(CANVAS, 1)
     zero_canvas[0] = 0
-    m.step(zero_canvas, logits.ptr())
+    m.step(zero_canvas, logits)
     with assert_raises(contains="canvas of 16 tokens"):
-        m.step(_tokens(CANVAS - 1, 1), logits.ptr())
+        m.step(_tokens(CANVAS - 1, 1), logits)
     var bad = _tokens(CANVAS, 1)
     bad[2] = VOCAB
     with assert_raises(contains="outside the vocabulary"):
-        m.step(bad, logits.ptr())
+        m.step(bad, logits)
     var bad_prompt = _tokens(5, 1)
     bad_prompt[1] = -1
     with assert_raises(contains="outside the vocabulary"):
         m.prefill(bad_prompt)
     # A refused prefill leaves no prompt behind.
     with assert_raises(contains="run prefill before step"):
-        m.step(_tokens(CANVAS, 1), logits.ptr())
+        m.step(_tokens(CANVAS, 1), logits)
 
 
 def main() raises:
