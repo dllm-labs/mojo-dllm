@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from launcher import runcmd
 from launcher.errors import LauncherError, UsageError
 from launcher.gpu import Gpu
 from launcher.models import ModelResult
-from launcher.runcmd import BOOLEAN_FLAGS, RunArgs, parse_run_args, run_argv
+from launcher.runcmd import BOOLEAN_FLAGS, VALUE_FLAGS, RunArgs, parse_run_args, run_argv
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -41,11 +42,6 @@ def test_a_flag_value_is_never_the_prompt() -> None:
     with pytest.raises(LauncherError) as e:
         parse_run_args(["--max-tokens", "64"])
     assert './mojo-dllm run "Explain speculative decoding in two sentences."' in str(e.value)
-
-
-def test_unknown_flags_take_a_value() -> None:
-    a = parse_run_args(["--future-flag", "v", "hi"])
-    assert a.prompt == "hi" and a.passthrough == ["--future-flag", "v"]
 
 
 def test_a_second_bare_word_asks_for_quotes() -> None:
@@ -91,6 +87,37 @@ def test_boolean_flags_match_the_binary() -> None:
     body = src.split("def boolean_flags()", 1)[1].split("return [", 1)[1].split("]", 1)[0]
     in_binary = {w.strip('"') for w in body.replace(",", " ").split() if w.startswith('"')}
     assert {f.removeprefix("--") for f in BOOLEAN_FLAGS} == in_binary
+
+
+def test_value_flags_match_the_binary() -> None:
+    src = (ROOT / "src/main.mojo").read_text()
+    spec = src.split("def command_spec(", 1)[1].split('if command == "run":', 1)[1]
+    in_binary = set(re.findall(r'"([^"]+)"', spec.split("[", 1)[1].split("]", 1)[0]))
+    assert {f.removeprefix("--") for f in VALUE_FLAGS} == in_binary
+
+
+@pytest.mark.parametrize(("argv", "flag", "meant"), [
+    (["--verbos", "hello"], "--verbos", "--verbose"),
+    (["hello", "--stpes", "4"], "--stpes", "--steps"),
+    (["hello", "--stpes=4"], "--stpes", "--steps"),
+    (["hello", "--temp", "0.5"], "--temp", "--temperature"),
+])
+def test_a_misspelled_flag_is_refused_before_the_build(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str], flag: str, meant: str,
+) -> None:
+    monkeypatch.setattr(runcmd, "ensure_built", lambda: pytest.fail("built for a misspelled flag"))
+    with pytest.raises(UsageError, match=f"unknown flag '{flag}'; did you mean {meant}\\?"):
+        runcmd.cmd_run(argv)
+
+
+def test_a_misspelled_prompt_flag_says_where_the_prompt_goes() -> None:
+    with pytest.raises(UsageError, match="unknown flag '--promt'; pass the prompt as the first word"):
+        parse_run_args(["--promt", "hello"])
+
+
+def test_a_flag_that_resembles_nothing_gets_no_suggestion() -> None:
+    with pytest.raises(UsageError, match=r"unknown flag '-5 plus 3\?'\. A prompt that starts with a dash goes after --"):
+        parse_run_args(["-5 plus 3?"])
 
 
 def test_double_dash_ends_the_options_so_a_prompt_may_start_with_a_dash() -> None:

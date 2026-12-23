@@ -278,7 +278,7 @@ def golden(model: pathlib.Path, tokenize: str, prefix: str, expect_commit: str |
     commit = _source_commit(tokenize)
     if profile["gemma"]:
         if expect_commit is None:
-            pins = PINNED_RE.findall((ROOT / "scripts" / "build_dg_ref.sh").read_text())
+            pins = PINNED_RE.findall((ROOT / "scripts" / "build_dg_ref.sh").read_text(encoding="utf-8"))
             if len(pins) != 1:
                 raise SystemExit("scripts/build_dg_ref.sh does not hold exactly one full PINNED_COMMIT")
             expect_commit = pins[0]
@@ -303,7 +303,7 @@ def golden(model: pathlib.Path, tokenize: str, prefix: str, expect_commit: str |
     if profile["gemma"] and len(bos_ids) != 1:
         raise SystemExit(f"the BOS id differs between cases: {sorted(bos_ids)}")
     tsv = OUT / f"{prefix}-tokenizer-golden.tsv"
-    tsv.write_text("\n".join(lines) + "\n")
+    tsv.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"{len(lines)} golden cases")
     llama_cpp = dict(commit=commit)
     if profile["gemma"]:
@@ -328,7 +328,7 @@ def golden(model: pathlib.Path, tokenize: str, prefix: str, expect_commit: str |
         provenance["bos_check"] = "for every case the ids with BOS equal [bos_id] + the ids without it"
     provenance["cases"] = len(lines)
     provenance["golden_sha256"] = hashlib.sha256(tsv.read_bytes()).hexdigest()
-    (OUT / f"{prefix}-tokenizer-golden.provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
+    (OUT / f"{prefix}-tokenizer-golden.provenance.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
 
 
 def main() -> int:
