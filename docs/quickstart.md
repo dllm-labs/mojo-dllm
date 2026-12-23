@@ -168,6 +168,23 @@ shape. The binary's own commands (`inspect`, `tokenize`, `logits`) go to
 `build/mojo-dllm` unchanged, after the same rebuild check. Any other word stops
 with an error, and names the closest command when one is near.
 
+## Exit codes and error lines
+
+| Status | Meaning |
+|---|---|
+| 0 | The command succeeded, or it printed help (`help`, `-h`, `--help`, or no arguments). `setup` finished with nothing outstanding. `doctor` exits 0 while no check is `fail`; a warning does not change it |
+| 1 | A launcher error, such as a path that does not exist, a failed build or a failed download check. `doctor` exits 1 when a check is `fail` |
+| 2 | A usage error in the launcher's own arguments: an unknown command, an option that `pull`, `setup` or `doctor` does not know, `run` without a prompt |
+| 3 | `setup` finished with a step outstanding, or `pull --offline` found a file that it could not check. Without a terminal and without `--yes`, `setup` does not download the model, prints the command that does, and exits 3 |
+| 130 | Ctrl-C stopped the launcher |
+
+The launcher prints `error: ...` on stderr. `run`, `inspect`, `tokenize` and
+`logits` end in the binary. Before that the launcher rebuilds the binary when the
+sources changed, and `run` also parses its own arguments and finds the model. If
+one of those steps fails, the launcher exits with its own status and prints its
+`error:` line. Once the binary starts, its status and its `ERROR:` line apply;
+[Exit codes](cli.md#exit-codes) lists them.
+
 ## Without the launcher
 
 The launcher is a convenience. The binary works on its own:
