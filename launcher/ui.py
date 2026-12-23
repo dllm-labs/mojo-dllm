@@ -17,7 +17,7 @@ class Style:
     @staticmethod
     def for_stream(stream: TextIO, env: Mapping[str, str] | None = None) -> Style:
         env = os.environ if env is None else env
-        return Style(stream.isatty() and "NO_COLOR" not in env)
+        return Style(stream.isatty() and not env.get("NO_COLOR"))
 
     def paint(self, name: str, text: str) -> str:
         if not self.enabled:

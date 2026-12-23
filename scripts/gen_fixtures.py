@@ -1094,7 +1094,7 @@ def sync(staging: pathlib.Path, final: pathlib.Path) -> list[str]:
     """
     made = sorted(str(p.relative_to(staging)) for p in staging.rglob("*") if p.is_file() and p.name != MANIFEST)
     manifest = final / MANIFEST
-    previous = manifest.read_text().splitlines() if manifest.is_file() else []
+    previous = manifest.read_text(encoding="utf-8").splitlines() if manifest.is_file() else []
     removed = []
     for rel in previous:
         target = final / rel
@@ -1112,8 +1112,8 @@ def sync(staging: pathlib.Path, final: pathlib.Path) -> list[str]:
         if not target.is_file() or target.read_bytes() != data:
             target.write_bytes(data)
     text = "\n".join(made) + "\n"
-    if not manifest.is_file() or manifest.read_text() != text:
-        manifest.write_text(text)
+    if not manifest.is_file() or manifest.read_text(encoding="utf-8") != text:
+        manifest.write_text(text, encoding="utf-8")
     return removed
 
 
@@ -1437,7 +1437,7 @@ def utf8_cases() -> None:
     assert sorted(differs) == [
         "four-byte-then-ascii-fourth", "four-byte-then-ascii-third", "three-byte-then-ascii-third", "truncated-four-byte", "truncated-three-byte",
     ], differs
-    (OUT / "utf8-cases.tsv").write_text("\n".join(lines) + "\n")
+    (OUT / "utf8-cases.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def entropy_rows() -> None:
@@ -1485,7 +1485,7 @@ def entropy_rows() -> None:
         argmax = int(np.argmax(row))
         values = " ".join(repr(float(v)) for v in row)
         lines.append(f"{name}\t{len(row)}\t{t!r}\t{u!r}\t{argmax}\t{entropy!r}\t{sampled}\t{values}")
-    (OUT / "entropy-rows.tsv").write_text("\n".join(lines) + "\n")
+    (OUT / "entropy-rows.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def unsupported_embedding() -> None:
