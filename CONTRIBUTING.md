@@ -57,6 +57,14 @@ script needs. A missing tool shows as `FAIL`.
   type is wrong; no assertion-only paths.
 - **Toolchain bumps stand alone.** Moving Mojo or max-core in `pyproject.toml`
   (and `uv.lock`) is its own commit with a green run.
+- **Say how to migrate a breaking change.** Before 1.0 a minor version may
+  break things (the header of `CHANGELOG.md` says so), so say in the pull
+  request what users do instead. A renamed flag or command works under its
+  old spelling in the next minor release too, and prints one warning line that
+  names the new spelling: renamed in 0.3.0, it still works in 0.4.x and may go
+  in 0.5.0. Open an issue before you change the format of a file the launcher
+  keeps between runs; `verified.json` in the cache directory is the only one
+  today.
 
 ## Parity on other hardware
 
