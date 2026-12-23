@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 semantic versioning (0.y: minor bumps may break things).
 
+A renamed flag or command works under its old spelling for the next minor
+release too and prints one warning line. Put the entry for a removal under
+`### Removed` and name the replacement.
+
 ## [Unreleased]
 
 ## [0.4.0] - 2026-12-06
