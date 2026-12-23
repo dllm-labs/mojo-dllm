@@ -100,6 +100,7 @@ def test_value_flags_match_the_binary() -> None:
     (["--verbos", "hello"], "--verbos", "--verbose"),
     (["hello", "--stpes", "4"], "--stpes", "--steps"),
     (["hello", "--stpes=4"], "--stpes", "--steps"),
+    (["hello", "--temp", "0.5"], "--temp", "--temperature"),
 ])
 def test_a_misspelled_flag_is_refused_before_the_build(
     monkeypatch: pytest.MonkeyPatch, argv: list[str], flag: str, meant: str,
@@ -107,6 +108,11 @@ def test_a_misspelled_flag_is_refused_before_the_build(
     monkeypatch.setattr(runcmd, "ensure_built", lambda: pytest.fail("built for a misspelled flag"))
     with pytest.raises(UsageError, match=f"unknown flag '{flag}'; did you mean {meant}\\?"):
         runcmd.cmd_run(argv)
+
+
+def test_a_misspelled_prompt_flag_says_where_the_prompt_goes() -> None:
+    with pytest.raises(UsageError, match="unknown flag '--promt'; pass the prompt as the first word"):
+        parse_run_args(["--promt", "hello"])
 
 
 def test_a_flag_that_resembles_nothing_gets_no_suggestion() -> None:

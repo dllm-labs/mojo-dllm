@@ -46,8 +46,15 @@ class RunArgs:
 
 
 def _unknown_flag(flag: str) -> str:
-    close = difflib.get_close_matches(flag, RUN_FLAGS, n=1)
-    hint = f"; did you mean {close[0]}?" if close else ". A prompt that starts with a dash goes after --."
+    # `--temp` is the start of one flag only: --temperature, although difflib finds --steps closer.
+    starts = [f for f in RUN_FLAGS if len(flag) > 2 and f.startswith(flag)]
+    close = starts if len(starts) == 1 else difflib.get_close_matches(flag, RUN_FLAGS, n=1)
+    if not close:
+        hint = ". A prompt that starts with a dash goes after --."
+    elif close[0] == "--prompt":
+        hint = "; pass the prompt as the first word, without --prompt."
+    else:
+        hint = f"; did you mean {close[0]}?"
     return f"unknown flag {flag!r}{hint} Example: {EXAMPLE}"
 
 
