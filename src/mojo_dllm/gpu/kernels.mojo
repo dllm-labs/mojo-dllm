@@ -1699,6 +1699,15 @@ def _pick_q4_bn(n_tokens: Int, n_rows: Int, sm_count: Int) -> Int:
     return best
 
 
+def _q6_launch_plan(
+    n_tokens: Int, n_rows: Int, sm_count: Int
+) -> Tuple[Int, Int]:
+    """Return the token tile width and output rows per block for Q6_K."""
+    if sm_count > 0 and n_tokens <= 32 and n_rows >= 65536:
+        return (32, 128)
+    return (_pick_q6_bn(n_tokens, n_rows, sm_count), BM)
+
+
 def gemm_gpu(
     ctx: DeviceContext,
     ggml_type: Int,
@@ -1719,10 +1728,11 @@ def gemm_gpu(
         bn = _pick_q4_bn(n_tokens, N, qa.sm_count)
     elif ggml_type == GGML_Q6_K:
         # Reuse the architecture-qualified SM count cached with the buffer.
-        if qa.sm_count > 0 and n_tokens <= 32 and N >= 65536:
+        var q6_bn, rows_per_block = _q6_launch_plan(n_tokens, N, qa.sm_count)
+        if rows_per_block == 128:
             _launch_q6[32, 128](ctx, w, N, K, qa, n_tokens, dst, ldo)
             return
-        bn = _pick_q6_bn(n_tokens, N, qa.sm_count)
+        bn = q6_bn
         if bn == 16:
             _launch_q6[16](ctx, w, N, K, qa, n_tokens, dst, ldo)
             return
