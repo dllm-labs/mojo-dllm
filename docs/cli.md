@@ -68,7 +68,7 @@ Git metadata. A binary keeps reporting the commit it was built from after
 | `--visual-interval N` | 1 | redraw every N steps and at the final step; requires `--visual` and N at least 1 |
 | `--verbose` | off | model, device and load time before the text; step timings and peak memory after it |
 | `--dump-step-stats` | off | one line per denoising step |
-| `--json` | off | one JSON object with timings, tokens and text. `peak_rss_bytes` is `null` when the operating system could not report it, never 0. `remasking` names the strategy the run used (for Dream, `entropy` when the flag says `low_confidence`); `block_length` and `full_logits` appear for LLaDA only, because Dream reads neither. `steps_taken` counts the denoising steps run and `stop_reason` says why the loop ended: `complete`, `answer_fixed` (early stop), or for DiffusionGemma, once `run` accepts it (#277), `converged` or `max_steps` |
+| `--json` | off | one JSON object with timings, tokens and text; the keys are in [JSON output](#json-output) |
 
 The flags `--threshold`, `--dual-cache`, `--full-logits` and `--block-length` are LLaDA's; a Dream command with otherwise valid options refuses them by name before model loading. A positive `--threshold` requires `--remasking low_confidence` (the default) and cannot be combined with `--remasking random`. That check runs before the architecture-specific refusal, so a positive threshold with random remasking reports `flag --threshold needs low_confidence remasking` first.
 
@@ -94,6 +94,49 @@ because the device row statistics include the mask. `--no-suppress-mask`
 retains the existing device reduction path when its other conditions hold.
 
 The `--eb-*` flags belong to DiffusionGemma and every other model refuses them by name. The parser accepts them, but `run` stops on a `diffusion-gemma` file until the model is wired into the generation loop (see [Introduction](introduction.md)). It refuses the file once its header is read, before the tokenizer is built, with ``diffusion-gemma does not run on this model: `run` waits for the model to be wired into the generation loop (#277), so use `logits` (CPU) until then``, so the `--eb-*` flags have no effect yet; `run --help` says so. Only `logits` runs that architecture. The forward pass (#64) and the entropy-bounded loop (#65) are written; #277 tracks joining them. Once it lands, DiffusionGemma's `--json` reports `"stopped_early": true` when the stop rule ends the run before `--eb-steps` steps.
+
+### JSON output
+
+`--json` prints the result as one JSON object on one line instead of the answer
+text, and stdout holds nothing else. The keys come in this order:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `runtime` | string | always `"mojo-dllm"` |
+| `version` | string | the package version |
+| `arch` | string | `"llada"` or `"dream"`, from the model file |
+| `device` | string | `"cpu"` or `"gpu"`, the value of `--device` |
+| `threads` | integer | the value of `--threads` |
+| `prompt_tokens` | integer | token count of the encoded prompt, chat template included unless you pass `--no-chat` |
+| `gen_length` | integer | the value of `--max-tokens` |
+| `steps` | integer | the value of `--steps`: the number requested, not the number run |
+| `remasking` | string | the strategy the run used; for Dream, `"entropy"` when the flag says `low_confidence` |
+| `block_length` | integer | LLaDA only: the value of `--block-length`. A Dream run has no such key |
+| `full_logits` | boolean | LLaDA only: whether you passed `--full-logits`. A Dream run has no such key |
+| `stopped_early` | boolean | `true` when the early-stop check ended the run, which can happen on the last step; always `false` with `--no-early-stop` |
+| `forward_passes` | integer | forward passes run |
+| `steps_taken` | integer | denoising steps run; each step is one forward pass, so it equals `forward_passes` |
+| `stop_reason` | string | why the loop ended: `"complete"`, `"answer_fixed"` (early stop), or for DiffusionGemma, once `run` accepts it (#277), `"converged"` or `"max_steps"` |
+| `load_s` | number | seconds to construct the model, weights included |
+| `tokenizer_s` | number | seconds to open the file, build the tokenizer and encode the prompt |
+| `generate_s` | number | seconds in the denoising loop |
+| `ms_per_step` | number | `generate_s * 1000 / forward_passes` |
+| `forward_ms` | number | mean milliseconds of one forward pass |
+| `gemm_ms_per_forward` | number | mean milliseconds per forward pass in the layers' matrix multiplies |
+| `attention_ms_per_forward` | number | mean milliseconds per forward pass in attention |
+| `lm_head_ms_per_forward` | number | mean milliseconds per forward pass in the LM head |
+| `peak_rss_bytes` | integer or null | peak resident memory of the process; `null` when the operating system could not report it, never 0 |
+| `step_ms` | array of numbers | milliseconds of each denoising step run |
+| `tokens` | array of integers | the prompt's token ids, then `gen_length` canvas positions; a position that no step filled, such as a block after an early stop, holds the mask id |
+| `text` | string | the answer, up to the first end-of-text or end-of-turn token |
+
+With `--device gpu`, `gemm_ms_per_forward`, `attention_ms_per_forward` and
+`lm_head_ms_per_forward` measure kernel time only when you set
+`MOJO_DLLM_GPU_PROFILE=1` (see the end of [Errors](#errors)).
+
+These scripts read the object: `bench/parity.py`, `bench/eval_gsm8k.py`,
+`bench/check_gpu_dispatch.py`, `bench/run_bench.py`, `bench/quality.py` and
+`scripts/gpu_profile.py`. Renaming or removing a key they read breaks them.
 
 ### Visual output
 
