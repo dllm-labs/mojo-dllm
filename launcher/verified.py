@@ -15,10 +15,11 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from launcher.errors import LauncherError
+from launcher.hub import expand_path
 
 
 def default_state_path(env: Mapping[str, str], home: Path) -> Path:
-    base = Path(env["XDG_CACHE_HOME"]) if env.get("XDG_CACHE_HOME") else home / ".cache"
+    base = expand_path(env["XDG_CACHE_HOME"]) if env.get("XDG_CACHE_HOME") else home / ".cache"
     return base / "mojo-dllm" / "verified.json"
 
 

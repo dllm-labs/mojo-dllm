@@ -14,13 +14,18 @@ from pathlib import Path
 from launcher.errors import LauncherError
 
 
+def expand_path(value: str) -> Path:
+    """A path from the environment with ~ and $VAR expanded, as huggingface_hub does for its own."""
+    return Path(os.path.expandvars(os.path.expanduser(value)))
+
+
 def hf_cache_dir(env: Mapping[str, str], home: Path) -> Path:
     """The directory Hugging Face tools and llama.cpp's -hf share."""
     if env.get("HF_HUB_CACHE"):
-        return Path(env["HF_HUB_CACHE"])
+        return expand_path(env["HF_HUB_CACHE"])
     if env.get("HF_HOME"):
-        return Path(env["HF_HOME"]) / "hub"
-    base = Path(env["XDG_CACHE_HOME"]) if env.get("XDG_CACHE_HOME") else home / ".cache"
+        return expand_path(env["HF_HOME"]) / "hub"
+    base = expand_path(env["XDG_CACHE_HOME"]) if env.get("XDG_CACHE_HOME") else home / ".cache"
     return base / "huggingface" / "hub"
 
 
