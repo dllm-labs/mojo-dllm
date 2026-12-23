@@ -16,7 +16,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 CI_LOCAL = ROOT / "scripts" / "ci-local.sh"
-GPU_BUILD = "bash scripts/build.sh tests/gpu/test_gpu.mojo build/tests/test_gpu"
+GPU_BUILD = "bash scripts/build-gpu-tests.sh"
 
 
 def read_jobs(path: Path) -> dict[str, dict]:
@@ -260,6 +260,11 @@ def run_ci_local(
         assert first_step in script
         script = script.replace(first_step, f"{injected_step}\n{first_step}", 1)
     (repo / "scripts" / "ci-local.sh").write_text(script)
+    gpu_build_script = ROOT / "scripts" / "build-gpu-tests.sh"
+    (repo / "scripts" / gpu_build_script.name).write_bytes(gpu_build_script.read_bytes())
+    (repo / "tests" / "gpu").mkdir(parents=True)
+    for name in ("test_gpu", "test_extra"):
+        (repo / "tests" / "gpu" / f"{name}.mojo").touch()
     stubs = tmp_path / "bin"
     stubs.mkdir()
     for name in STUB_SCRIPTS:
@@ -329,6 +334,7 @@ def test_ci_local_passes_when_every_step_passes(tmp_path: Path) -> None:
 def test_without_a_gpu_ci_local_builds_the_gpu_suite_and_records_a_skip(tmp_path: Path) -> None:
     result, calls = run_ci_local(tmp_path)
     assert "build.sh tests/gpu/test_gpu.mojo build/tests/test_gpu" in calls
+    assert "build.sh tests/gpu/test_extra.mojo build/tests/test_extra" in calls
     assert not any(c.startswith("run-gpu-tests.sh") for c in calls)
     lines = summary(result)
     assert "  PASS  GPU test suite builds" in lines

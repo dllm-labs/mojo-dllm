@@ -1,0 +1,22 @@
+--- a/src/mojo_dllm/gpu/kernels.mojo
++++ b/src/mojo_dllm/gpu/kernels.mojo
+@@ -1000,15 +1000,11 @@
+     var wv = _q4k_load(w, row_bytes, r0, n_rows, 0, th)
+     var av = _acts_load[BN, Q4K_THREADS](aq, k, n_tok, t0, 0, th)
+     var dv = _scales_load[BN, Q4K_THREADS](ad, as_, k, n_tok, t0, 0, th)
+-    for b in range(nb):
+-        _q4k_store(wv, sWq, sWh, th)
+-        _acts_store[BN, Q4K_THREADS](av, sA, th)
+-        _scales_store[BN, Q4K_THREADS](dv, sAds, th)
++    _q4k_store(wv, sWq, sWh, th)
++    _acts_store[BN, Q4K_THREADS](av, sA, th)
++    _scales_store[BN, Q4K_THREADS](dv, sAds, th)
++    for _ in range(nb):
+         barrier()
+-        if b + 1 < nb:
+-            wv = _q4k_load(w, row_bytes, r0, n_rows, b + 1, th)
+-            av = _acts_load[BN, Q4K_THREADS](aq, k, n_tok, t0, b + 1, th)
+-            dv = _scales_load[BN, Q4K_THREADS](ad, as_, k, n_tok, t0, b + 1, th)
+         # ---- tensor cores
+         var ha = sWh.unsafe_offset(ra * 4).unsafe_load[width=4, alignment=16]()
+         var hb = sWh.unsafe_offset(rb * 4).unsafe_load[width=4, alignment=16]()

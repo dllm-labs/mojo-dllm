@@ -1,0 +1,65 @@
+{
+  "date": "2026-11-29",
+  "issue": 19,
+  "source_commit": "7676d1625c94e28e6c6a3807839a356bfbd9802e",
+  "device": "NVIDIA RTX 6000D",
+  "compute_capability": "12.0",
+  "driver": "620.70.06",
+  "mojo": "1.1.0 (8189361e)",
+  "max_core": "26.6.0",
+  "source": "tests/gpu/test_gpu_primitives.mojo",
+  "primitives": {
+    "dynamic_shared_memory": {
+      "works": true,
+      "api": [
+        "max.gpu.memory.external_memory",
+        "DeviceContext.enqueue_function(shared_mem_bytes=65536, func_attribute=FuncAttribute.MAX_DYNAMIC_SHARED_SIZE_BYTES(65536))"
+      ],
+      "check": "One block of 256 threads writes all 16384 int32 words. After a block barrier, each thread reads its neighbor's words, wrapping at the end.",
+      "ptx": ".extern .shared .align 16 .b8 extern_ptr_syml[];",
+      "negative_control": "Read neighbor +2 instead of +1. First word was 3, expected 2.",
+      "static_control": {
+        "works": true,
+        "api": "unsafe_stack_allocation[16384, Int32, address_space=.SHARED, alignment=16]()",
+        "check": "Same round trip with both dynamic launch arguments removed. Build and run exited 0 on this device.",
+        "ptx": "A static .shared .align 16 .b8 allocation of 65536 bytes."
+      }
+    },
+    "cp_async": {
+      "works": true,
+      "api": [
+        "max.gpu.memory.async_copy[size=16, fill=Int32(0)]",
+        "async_copy_commit_group()",
+        "async_copy_wait_group(0)"
+      ],
+      "check": "256 threads copy 4096 bytes. A second pass uses 4072 valid bytes, leaving an 8-byte zero-filled suffix and one fully zero-filled 16-byte chunk. Shared destinations start at -1.",
+      "ptx": [
+        "cp.async.cg.shared.global",
+        "cp.async.commit_group",
+        "cp.async.wait_group 0"
+      ],
+      "negative_controls": [
+        "Shift the source by 16 bytes (wrap the last chunk). First word was 71, expected 3.",
+        "Remove only the wait. First word was -1, expected 3; the other two tests passed."
+      ]
+    },
+    "ldmatrix": {
+      "works": true,
+      "api": "max.gpu.compute.mma.ld_matrix[simd_width=2 or 4] on shared Int32 words",
+      "check": "Each of 32 lanes is checked against the scalar Q4_K B-fragment indexing at stride 68 words. x2 covers eight tokens and x4 covers two consecutive eight-token tiles.",
+      "ptx": [
+        "ldmatrix.sync.aligned.m8n8.x2.shared.b16",
+        "ldmatrix.sync.aligned.m8n8.x4.shared.b16"
+      ],
+      "negative_control": "Swap the two matrices supplied to x2. First lane's first word was 83, expected 7."
+    }
+  },
+  "gpu_suite": {
+    "command": "UPDATE_TEST_COUNT=1 scripts/run-gpu-tests.sh",
+    "passed": 45,
+    "per_file": {
+      "test_gpu": 42,
+      "test_gpu_primitives": 3
+    }
+  }
+}

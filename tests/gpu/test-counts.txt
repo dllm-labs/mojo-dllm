@@ -1,1 +1,2 @@
 test_gpu 42
+test_gpu_primitives 3
