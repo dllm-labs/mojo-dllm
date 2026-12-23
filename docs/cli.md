@@ -243,6 +243,17 @@ architecture alone and are refused on the others:
 that the file's header declares, before a weight is mapped, so a wrong `--rows`
 costs no model load.
 
+## Exit codes
+
+| Status | Meaning |
+|---|---|
+| 0 | The command succeeded, or it printed help (`--help`, `-h`, `help`, or no arguments) or the version |
+| 1 | The arguments were valid and the command failed: a model file that cannot be opened, is not a GGUF file or lacks a metadata key. The three `--visual-interval` checks exit 1 as well: `--visual-interval needs an integer`, `--visual-interval must be at least 1` and `--visual-interval needs --visual` |
+| 2 | A usage error: an unknown command or flag, a missing required flag, a number that is not an integer or is below its minimum, or flags that cannot be combined. Nothing ran |
+
+The binary prints `ERROR: ...` on stderr. `./mojo-dllm` has statuses of its
+own; see [Exit codes and error lines](quickstart.md#exit-codes-and-error-lines).
+
 ## Errors
 
 An error names the thing that is wrong. Usage errors exit with status 2 and
