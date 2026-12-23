@@ -180,7 +180,7 @@ def write_twin(directory: Path, shapes: dict) -> Path:
         size += write_shard(directory / shard, tensors)
         weight_map.update({name: shard for name in tensors})
     index = directory / "model.safetensors.index.json"
-    index.write_text(json.dumps(dict(metadata=dict(total_size=size), weight_map=weight_map)))
+    index.write_text(json.dumps(dict(metadata=dict(total_size=size), weight_map=weight_map)), encoding="utf-8")
     return index
 
 
@@ -208,7 +208,7 @@ def self_test_inputs(fixtures: Path) -> int:
             return source
 
         def weights(value):
-            index.write_text(json.dumps({"weight_map": value}))
+            index.write_text(json.dumps({"weight_map": value}), encoding="utf-8")
             return index
 
         source.write_bytes(b"short")
@@ -228,7 +228,7 @@ def self_test_inputs(fixtures: Path) -> int:
                      {"dtype": "F32", "shape": [-1, 256]}):
             expect(header({name: info}), "invalid tensor header for " + name)
         expect(header({}), "empty safetensors source; nothing compared")
-        index.write_text("[]")
+        index.write_text("[]", encoding="utf-8")
         expect(index, "index must be an object")
         expect(weights({}), "empty or missing weight_map; nothing compared")
         expect(weights([]), "empty or missing weight_map; nothing compared")
@@ -358,7 +358,7 @@ def self_test() -> None:
             changed["rotary.inv_freq"] = [2]
             expect(write_twin(directory, changed), 0, f"compared {expected}", r"rotary\.inv_freq$")
             empty = directory / "empty.json"
-            empty.write_text('{"weight_map": {}}')
+            empty.write_text('{"weight_map": {}}', encoding="utf-8")
             expect(empty, 2, "empty or missing weight_map; nothing compared")
             expect(directory / "absent.safetensors", 2, "ERROR:")
             expect(single, 2, "compared 0", ".*")

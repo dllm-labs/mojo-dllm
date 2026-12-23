@@ -3,7 +3,7 @@ spec: {"mutants":[{"name","file","old","new","run": "<bash run inside the sandbo
 The run command must exit non-zero when a test fails. Outcome: KILLED rc=N / SURVIVED / TIMEOUT."""
 import hashlib, json, os, pathlib, subprocess, sys
 HERE = pathlib.Path(__file__).resolve().parent
-wt = pathlib.Path(sys.argv[1]).resolve(); spec = json.load(open(sys.argv[2]))
+wt = pathlib.Path(sys.argv[1]).resolve(); spec = json.load(open(sys.argv[2], encoding="utf-8"))
 env = {**os.environ, "SUPPRESS_BOLTDB_WARNING": "1"}
 def go(cmd):
     try:
@@ -21,8 +21,8 @@ for m in spec["mutants"]:
     f = wt / m["file"]; pristine = f.read_bytes(); h = hashlib.sha256(pristine).hexdigest(); s = pristine.decode()
     if s.count(m["old"]) != 1:
         print(f"MUTANT {m['name']}: pattern count {s.count(m['old'])}, NOT APPLIED", flush=True); continue
-    f.write_text(s.replace(m["old"], m["new"]))
-    assert m["new"] in f.read_text() and f.read_bytes() != pristine, "mutation did not land"
+    f.write_text(s.replace(m["old"], m["new"]), encoding="utf-8")
+    assert m["new"] in f.read_text(encoding="utf-8") and f.read_bytes() != pristine, "mutation did not land"
     try:
         rc, out = go(m["run"])
     finally:
