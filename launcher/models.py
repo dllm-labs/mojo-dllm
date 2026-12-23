@@ -25,6 +25,10 @@ _REPO = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*/[A-Za-z0-9_][A-Za-z0-9._-]*(:[
 _SHARD = re.compile(r"-\d{5}-of-\d{5}")
 
 
+class NoModelFile(LauncherError):
+    """The repo's listing was read and holds no file that fits the reference."""
+
+
 class Hub(Protocol):
     cache_dir: Path
     offline: bool
@@ -83,7 +87,7 @@ def pick_gguf(files: Sequence[str], quant: str | None) -> str:
         if f.endswith(".gguf") and not _SHARD.search(f) and not f.rsplit("/", 1)[-1].lower().startswith("mmproj")
     ]
     if not ggufs:
-        raise LauncherError("the repo has no .gguf file (split shards are not supported)")
+        raise NoModelFile("the repo has no .gguf file (split shards are not supported)")
     wanted = (quant,) if quant else DEFAULT_QUANTS
     for q in wanted:
         for name in ggufs:
@@ -91,8 +95,8 @@ def pick_gguf(files: Sequence[str], quant: str | None) -> str:
                 return name
     listing = "\n".join(f"  {f}" for f in ggufs)
     if quant:
-        raise LauncherError(f"no GGUF file matches quant {quant}\nAvailable GGUF files:\n{listing}")
-    raise LauncherError(
+        raise NoModelFile(f"no GGUF file matches quant {quant}\nAvailable GGUF files:\n{listing}")
+    raise NoModelFile(
         "the repo has no Q4_K_M, Q4_K_S or Q6_K file, the quants mojo-dllm can load\n"
         f"Available GGUF files:\n{listing}\n"
         "Pick one with owner/repo:QUANT, for example owner/repo:Q4_K_M."
@@ -103,7 +107,7 @@ def plan_model(ref: ModelRef, hub: Hub) -> ModelPlan:
     assert ref.repo is not None
     files = hub.list_files(ref.repo)
     if hub.offline and not files:
-        raise LauncherError(
+        raise NoModelFile(
             f"{ref.repo} ({ref.quant or 'default quant'}) has no GGUF file in the local cache "
             f"({hub.cache_dir}), and offline mode is on.\n"
             f"On a connected machine run ./mojo-dllm pull {ref.repo}"

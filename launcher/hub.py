@@ -54,6 +54,19 @@ class Hub:
             reverse=True,
         )
 
+    def check_readable(self, repo: str) -> None:
+        """Raise the OSError of a directory of the repo's cache that cannot be read; an absent cache is fine.
+
+        The lookups below use glob and rglob, which skip such a directory without a word.
+        """
+        def fail(e: OSError) -> None:
+            if not isinstance(e, FileNotFoundError):
+                raise e
+
+        owner, _, name = repo.partition("/")
+        for _entry in os.walk(self.cache_dir / f"models--{owner}--{name}" / "snapshots", onerror=fail):
+            pass
+
     def cached_path(self, repo: str, filename: str) -> Path | None:
         for snap in self._snapshots(repo):
             path = snap / filename
