@@ -16,7 +16,7 @@ set -uo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root" || exit 1
 
-STEP_IDS=(hygiene format build build-id tests no-gpu visual env gpu-test-count gpu-tests gpu-build shellcheck yamllint markdownlint launcher-tests script-lock extra-tests ec2-selftest claims python-tool-tests fixtures docs action-pins)
+STEP_IDS=(hygiene format build build-id tests no-gpu chat visual env gpu-test-count gpu-tests gpu-build shellcheck yamllint markdownlint launcher-tests script-lock extra-tests ec2-selftest claims python-tool-tests fixtures docs action-pins)
 
 mode=full
 only_requested=false
@@ -237,6 +237,7 @@ if [ "$mode" = full ]; then
     step build-id "embedded build commit" check_build_id
     step tests "tests (count pinned)" bash scripts/run-tests.sh
     step no-gpu "--device gpu without a GPU fails cleanly" bash scripts/check_no_gpu.sh
+    step chat "multi-turn chat over stdin" python3 scripts/check_chat.py build/mojo-dllm
     step visual "--visual-interval errors before model loading" bash scripts/check_visual.sh
     step env "MOJO_DLLM_* variables reach run" bash scripts/check_env.sh
     step gpu-test-count "GPU test count matches its pin" bash scripts/check_gpu_test_count.sh

@@ -15,6 +15,7 @@ EXPECTED_STEP_IDS = [
     "build-id",
     "tests",
     "no-gpu",
+    "chat",
     "visual",
     "env",
     "gpu-test-count",

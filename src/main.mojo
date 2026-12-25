@@ -8,6 +8,7 @@
                        [--dump-step-stats] [--json]
                        [--eb-steps N] [--eb-t-min T] [--eb-t-max T] [--eb-bound B]
                        [--eb-stability N] [--eb-confidence C]
+    mojo-dllm chat     --model M [--system TEXT] [--context N] [generation flags] [--json]
     mojo-dllm tokenize --model M (--prompt TEXT | --prompt-file PATH) [--no-chat]
     mojo-dllm inspect  MODEL.gguf
     mojo-dllm logits   --model M --tokens 1,2,3 --rows 0,2 --out logits.f32 [--threads N] [--device cpu|gpu]
@@ -38,6 +39,7 @@ from mojo_dllm.diffusion.sampler import (
     GenConfig,
     GenResult,
     float_flag_rule,
+    generate,
     generate_observed,
     int_flag_rule,
 )
@@ -55,6 +57,7 @@ from mojo_dllm.models.transformer import (
 from mojo_dllm.sys.mem import Bytes, F32Ptr, Floats, U8Ptr
 from mojo_dllm.sys.mmap import Mapping
 from mojo_dllm.tokenizer.bpe import Tokenizer
+from mojo_dllm.tokenizer.chat import History, render_chat
 from mojo_dllm.tokenizer.gemma4 import gemma4_chat_prompt
 
 comptime VERSION = "0.4.0"
@@ -91,12 +94,10 @@ struct CommandSpec(Movable):
 
 
 def command_spec(command: String) raises -> CommandSpec:
-    if command == "run":
-        return CommandSpec(
+    if command == "run" or command == "chat":
+        var values = List[String](
             [
                 "model",
-                "prompt",
-                "prompt-file",
                 "max-tokens",
                 "steps",
                 "block-length",
@@ -107,17 +108,33 @@ def command_spec(command: String) raises -> CommandSpec:
                 "seed",
                 "threads",
                 "device",
-                "visual-interval",
                 "eb-steps",
                 "eb-t-min",
                 "eb-t-max",
                 "eb-bound",
                 "eb-stability",
                 "eb-confidence",
-            ],
-            boolean_flags(),
-            ["model"],
+            ]
         )
+        if command == "chat":
+            values.append("context")
+            values.append("system")
+            return CommandSpec(
+                values^,
+                [
+                    "verbose",
+                    "full-logits",
+                    "json",
+                    "no-early-stop",
+                    "no-suppress-mask",
+                    "dual-cache",
+                ],
+                ["model"],
+            )
+        values.append("prompt")
+        values.append("prompt-file")
+        values.append("visual-interval")
+        return CommandSpec(values^, boolean_flags(), ["model"])
     if command == "tokenize":
         return CommandSpec(
             ["model", "prompt", "prompt-file"], ["no-chat"], ["model"]
@@ -161,6 +178,20 @@ def command_usage(command: String) raises -> String:
             + "                [--eb-stability 1] [--eb-confidence 0.005]\n"
             + "                (the eb-* flags have no effect until run accepts"
             " diffusion-gemma (#277))"
+        )
+    if command == "chat":
+        return (
+            "  mojo-dllm chat --model M [--system TEXT] [--context 1024]"
+            " [--json]\n                 [--max-tokens 128] [--steps N]"
+            " [--block-length N] [--eps F]\n                 [--seed 42]"
+            " [--temperature 0] [--threads N] [--device cpu|gpu]\n             "
+            "    [--remasking S] [--threshold P] [--dual-cache]"
+            " [--full-logits]\n                 [--no-early-stop]"
+            " [--no-suppress-mask] [--verbose]\n                 [--eb-steps N]"
+            " [--eb-t-min T] [--eb-t-max T] [--eb-bound B]\n                "
+            " [--eb-stability N] [--eb-confidence C] (reserved for"
+            " diffusion-gemma)\n                 /clear keeps the system"
+            " message, /help lists commands, /exit quits"
         )
     if command == "tokenize":
         return (
@@ -218,6 +249,8 @@ def usage() raises -> String:
         + ": diffusion language model inference in Mojo\n\n"
         + "usage:\n"
         + command_usage("run")
+        + "\n"
+        + command_usage("chat")
         + "\n"
         + command_usage("tokenize")
         + "\n"
@@ -340,6 +373,7 @@ def _number_problems(a: Args) raises -> String:
     wrong whatever the model is.
     """
     for flag in [
+        "context",
         "max-tokens",
         "steps",
         "block-length",
@@ -499,6 +533,11 @@ def check_args(a: Args, spec: CommandSpec) raises -> String:
     var number = _number_problems(a)
     if number.byte_length() > 0:
         return number + see
+    if (
+        _given(a, "system")
+        and utf8_first_invalid(a.get("system").as_bytes()) >= 0
+    ):
+        return "flag --system is not valid UTF-8" + see
     if (a.command == "run" or a.command == "tokenize") and _given(a, "prompt"):
         var bad = utf8_first_invalid(a.get("prompt").as_bytes())
         if bad >= 0:
@@ -579,19 +618,9 @@ def chat_prompt(arch: String, text: String) raises -> String:
     """
     if arch == "diffusion-gemma":
         return gemma4_chat_prompt(["user"], [text])
-    if arch == "dream":
-        return (
-            "<|im_start|>system\nYou are a helpful"
-            " assistant.<|im_end|>\n<|im_start|>user\n"
-            + String(text.strip())
-            + "<|im_end|>\n<|im_start|>assistant\n"
-        )
-    if arch == "llada":
-        return (
-            "<|startoftext|><|start_header_id|>user<|end_header_id|>\n\n"
-            + String(text.strip())
-            + "<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n"
-        )
+    if arch == "dream" or arch == "llada":
+        # Keep the one-shot CLI's whitespace policy for both architectures.
+        return render_chat(arch, [("user", String(text.strip()))])
     raise Error(
         "no chat template for architecture '"
         + arch
@@ -929,9 +958,21 @@ def run_json(
     load_s: Float64,
     tok_s: Float64,
     text: String,
+    turn: Int = 0,
+    prompt_text: String = "",
 ) -> String:
     """The one line `run --json` prints. Its members come in a fixed order that
     `bench/run_bench.py` and `bench/quality.py` read by name."""
+    var extra = String("")
+    if turn:
+        extra = (
+            ', "turn": '
+            + String(turn)
+            + ', "prompt_text": '
+            + json_str(prompt_text)
+            + ', "stored_answer": '
+            + json_str(text)
+        )
     var steps_json = String("[")
     for i in range(len(res.step_ms)):
         steps_json += (", " if i else "") + String(res.step_ms[i])
@@ -985,8 +1026,165 @@ def run_json(
         + "]"
         + ', "text": '
         + json_str(text)
+        + extra
         + "}"
     )
+
+
+def decode_answer(
+    tok: Tokenizer, tokens: List[Int], start: Int
+) raises -> String:
+    var ids = List[Int]()
+    for i in range(start, len(tokens)):
+        if tok.is_eog(tokens[i]):
+            break
+        ids.append(tokens[i])
+    return tok.decode(ids)
+
+
+def cmd_chat(a: Args) raises:
+    var device = a.get_or("device", "cpu")
+    check_device(device)
+    var g = GGUFFile(a.get("model"))
+    var arch = g.architecture()
+    check_arch_flags(a, arch)
+    if arch == GEMMA_ARCH:
+        raise Error(gemma_run_refusal())
+    var model = ModelConfig(g)
+    var cfg = gen_config(a, model.eb)
+    var context = a.int_or("context", min(1024, model.ctx))
+    if context > model.ctx or context <= cfg.gen_length:
+        raise Error(
+            "--context "
+            + String(context)
+            + " must exceed --max-tokens "
+            + String(cfg.gen_length)
+            + " and fit the model context "
+            + String(model.ctx)
+        )
+    var tok = Tokenizer(g)
+    check_tokenizer_matches_model(g, tok)
+    cfg.early_stop = not a.has("no-early-stop")
+    cfg.stop_ids = tok.eog_ids()
+    _ = g^
+    if device == "gpu":
+        var gm = GpuDiffusionLM(
+            a.get("model"), max_tokens=context, kv_cache=cfg.dual_cache
+        )
+        _chat(gm, a, cfg^, tok^, context, device)
+    else:
+        var cm = DiffusionLM(
+            a.get("model"),
+            threads=cfg.threads,
+            max_tokens=context,
+            kv_cache=cfg.dual_cache,
+        )
+        _chat(cm, a, cfg^, tok^, context, device)
+
+
+# input() in Mojo 1.1 raises EOF for an empty line as well as end of input.
+def read_line() raises -> Tuple[Bool, String]:
+    var raw = List[UInt8]()
+    while True:
+        var c = Int(external_call["getchar", c_int]())
+        if c == -1 or c == 10:
+            if c == -1 and not len(raw):
+                return (False, "")
+            if len(raw) and raw[len(raw) - 1] == 13:
+                _ = raw.pop()
+            return (True, String(from_utf8_lossy=Span(raw)))
+        raw.append(UInt8(c))
+
+
+def _chat[
+    M: DenoisingModel
+](
+    mut model: M,
+    a: Args,
+    var cfg: GenConfig,
+    var tok: Tokenizer,
+    context: Int,
+    device: String,
+) raises:
+    var history = History(a.get_or("system", ""))
+    var turn = 0
+    var seed = cfg.seed
+    var arch = model.config().arch
+    while True:
+        print("> ", end="", file=stderr)
+        var (ok, line) = read_line()
+        if not ok:
+            return
+        var cmd = String(line.strip())
+        if not cmd.byte_length():
+            continue
+        if cmd == "/exit":
+            return
+        if cmd == "/clear":
+            history.clear()
+            continue
+        if cmd == "/help":
+            print(
+                "/clear resets history, /exit quits, /help lists commands",
+                file=stderr,
+            )
+            continue
+        if cmd.startswith("/"):
+            print("ERROR: unknown command:", cmd, file=stderr)
+            continue
+        var t0 = perf_counter_ns()
+        var rendered = history.prompt(arch, line)
+        var prompt = tok.encode(rendered)
+        var tok_s = Float64(perf_counter_ns() - t0) / 1e9
+        try:
+            check_context_length(len(prompt), cfg.gen_length, context, "chat")
+        except e:
+            print("ERROR:", e, file=stderr)
+            continue
+        cfg.seed = seed + turn
+        var before = model.stats()
+        var res = generate(model, prompt, cfg)
+        var text = decode_answer(tok, res.tokens, len(prompt))
+        history.record(line, text)
+        turn += 1
+        if a.has("json"):
+            var tm = model.stats()
+            tm.forwards -= before.forwards
+            tm.total_ns -= before.total_ns
+            tm.gemm_ns -= before.gemm_ns
+            tm.attn_ns -= before.attn_ns
+            tm.head_ns -= before.head_ns
+            print(
+                run_json(
+                    arch,
+                    device,
+                    cfg,
+                    len(prompt),
+                    res,
+                    tm,
+                    model.load_time() if turn == 1 else 0.0,
+                    tok_s,
+                    text,
+                    turn,
+                    rendered,
+                )
+            )
+        else:
+            print(text)
+            print()
+        if a.has("verbose"):
+            print(
+                "turn:",
+                turn,
+                "prompt tokens:",
+                len(prompt),
+                "generation:",
+                res.seconds,
+                "s, peak RSS:",
+                peak_rss_text(),
+                file=stderr,
+            )
+        _ = external_call["fflush", c_int](Int(0))
 
 
 def _run[
@@ -1062,13 +1260,7 @@ def _run[
     )
     var res = generate_observed(model, prompt, cfg, printer)
     printer.finish(res.tokens)
-    var gen = List[Int]()
-    for i in range(len(prompt), len(res.tokens)):
-        var t = res.tokens[i]
-        if printer.tok.is_eog(t):
-            break
-        gen.append(t)
-    var text = printer.tok.decode(gen)
+    var text = decode_answer(printer.tok, res.tokens, len(prompt))
     var tm = model.stats()
     var fw = Float64(max(tm.forwards, 1))
     if a.has("dump-step-stats"):
@@ -1610,6 +1802,8 @@ def execute(raw: List[String], from_env: List[String] = List[String]()) -> Int:
                     )
             resolve_prompt(a)
             cmd_run(a)
+        elif command == "chat":
+            cmd_chat(a)
         elif command == "tokenize":
             cmd_tokenize(a)
         elif command == "inspect":

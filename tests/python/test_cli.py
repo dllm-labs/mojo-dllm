@@ -259,7 +259,7 @@ class _Exec(Exception):
     """Raised by the fake execv: the real one never returns, so main must not run on after it."""
 
 
-@pytest.mark.parametrize("command", ["inspect", "tokenize", "logits"])
+@pytest.mark.parametrize("command", ["chat", "inspect", "tokenize", "logits"])
 def test_each_binary_command_is_forwarded(command: str, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[tuple[str, list[str]]] = []
 

@@ -180,7 +180,9 @@ def test_csv_format() raises:
 
 def test_usage_lists_all_commands() raises:
     var text = usage()
-    for command in List[String](["run", "tokenize", "inspect", "logits"]):
+    for command in List[String](
+        ["run", "chat", "tokenize", "inspect", "logits"]
+    ):
         assert_true(text.__contains__("mojo-dllm " + command + " "))
 
 
@@ -226,7 +228,9 @@ def test_every_command_declares_its_flags() raises:
 
 def test_declared_booleans_come_from_the_single_list() raises:
     var all_booleans = boolean_flags()
-    for command in List[String](["run", "tokenize", "inspect", "logits"]):
+    for command in List[String](
+        ["run", "chat", "tokenize", "inspect", "logits"]
+    ):
         for flag in command_spec(command).booleans:
             var found = False
             for candidate in all_booleans:
@@ -347,7 +351,9 @@ def test_usage_for_one_command() raises:
 
 
 def test_usage_for_names_exactly_the_declared_flags() raises:
-    for command in List[String](["run", "tokenize", "inspect", "logits"]):
+    for command in List[String](
+        ["run", "chat", "tokenize", "inspect", "logits"]
+    ):
         var spec = command_spec(command)
         var text = usage_for(command)
         var declared = spec.declared()
@@ -396,7 +402,9 @@ def test_docs_synopsis_names_declared_flags() raises:
     with open("docs/cli.md", "r") as f:
         doc = f.read()
     var problems = String()
-    for command in List[String](["run", "tokenize", "inspect", "logits"]):
+    for command in List[String](
+        ["run", "chat", "tokenize", "inspect", "logits"]
+    ):
         # The synopsis is the first ```text block. An entry starts with
         # "mojo-dllm COMMAND " and continues on the lines that start with a
         # space, as the logits entry does.
@@ -473,7 +481,9 @@ def test_help_routing() raises:
         assert_true(is_top_level_help(command))
     for command in List[String](["run", "tokenize", "frobnicate"]):
         assert_true(not is_top_level_help(command))
-    for command in List[String](["run", "tokenize", "inspect", "logits"]):
+    for command in List[String](
+        ["run", "chat", "tokenize", "inspect", "logits"]
+    ):
         assert_true(_parse(command, ["--help"]).has("help"))
         assert_true(_parse(command, ["-h"]).has("help"))
     # help wins over every other problem, because check_args runs after it.
@@ -502,7 +512,9 @@ def test_help_exits_zero_and_wins_over_other_problems() raises:
         assert_equal(d.code(), 0)
         assert_true(not d.is_error())
         assert_equal(d.text, usage())
-    for command in List[String](["run", "tokenize", "inspect", "logits"]):
+    for command in List[String](
+        ["run", "chat", "tokenize", "inspect", "logits"]
+    ):
         var d = _decide(command, ["--stpes", "--steps", "abc", "--help"])
         assert_equal(d.code(), 0)
         assert_equal(d.text, usage_for(command))

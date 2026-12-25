@@ -2,6 +2,13 @@
 
 ```text
 mojo-dllm run      --model PATH (--prompt TEXT | --prompt-file PATH) [options]
+mojo-dllm chat     --model PATH [--system TEXT] [--context N] [--json]
+                   [--max-tokens N] [--steps N] [--block-length N] [--eps F]
+                   [--seed N] [--temperature F] [--threads N] [--device cpu|gpu]
+                   [--remasking S] [--threshold P] [--dual-cache] [--full-logits]
+                   [--no-early-stop] [--no-suppress-mask] [--verbose]
+                   [--eb-steps N] [--eb-t-min T] [--eb-t-max T] [--eb-bound B]
+                   [--eb-stability N] [--eb-confidence C]
 mojo-dllm tokenize --model PATH (--prompt TEXT | --prompt-file PATH) [--no-chat]
 mojo-dllm inspect  PATH
 mojo-dllm logits   --model PATH --tokens IDS --rows POSITIONS --out FILE [--threads N] [--device D]
@@ -189,6 +196,39 @@ length 32`. The same header check refuses a `--remasking` value that LLaDA does 
 Invalid `--visual-interval` values and use without `--visual` exit with status
 1 before model loading. The messages name `--visual-interval`: `must be at
 least 1`, `needs --visual`, or `needs an integer`.
+
+## `chat`
+
+`./mojo-dllm chat --model PATH` loads the tokenizer and weights once. Enter
+one message per line. Each answer gets a fresh masked canvas. LLaDA trims
+each message. Dream preserves spaces and uses its default system message
+unless you give `--system TEXT`. The launcher passes this command straight to
+the binary, so use a local GGUF path and `--device cpu` (default) or
+`--device gpu`.
+
+```bash
+printf 'What is diffusion?\nGive an example.\n' | ./mojo-dllm chat --model model.gguf --json
+```
+
+- `/clear` forgets completed turns and keeps the system message. `/help` lists
+  commands. `/exit` and end of input exit successfully. Blank lines are ignored.
+  Other slash commands produce a diagnostic and never reach the model.
+- `--context N` sets the session capacity at load time. It defaults to 1024
+  tokens or the model limit if smaller. The rendered prompt, including history,
+  and `--max-tokens` must fit together. An oversized message is refused without
+  changing history. Try a shorter message or use `/clear`.
+- Generation flags have the same defaults and architecture restrictions as
+  `run`. Turn one uses `--seed` (default 42). Each completed answer advances
+  the seed by one. Commands, including `/clear`, and rejected input do not
+  advance or reset it.
+- Standard output contains each answer followed by a blank line. Prompts,
+  help, errors and `--verbose` diagnostics go to standard error. With `--json`,
+  each answer is a single line with the fields of `run --json` plus `turn`
+  (starting at 1), `prompt_text` (the full rendered conversation) and
+  `stored_answer` (decoded text up to the first end token). Timing counters
+  cover one turn. Only the first turn reports a nonzero model load time.
+- The model recomputes the prompt on every turn. The LLaDA `--dual-cache`
+  option applies within an answer only.
 
 ## `tokenize`
 

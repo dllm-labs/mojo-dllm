@@ -144,6 +144,9 @@ jobs:
       - name: --device gpu without a GPU fails cleanly
         run: bash scripts/check_no_gpu.sh
 
+      - name: Multi-turn chat over stdin
+        run: python3 scripts/check_chat.py build/mojo-dllm
+
       - name: --visual-interval errors before model loading
         run: bash scripts/check_visual.sh
 

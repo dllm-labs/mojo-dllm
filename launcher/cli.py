@@ -15,7 +15,7 @@ from launcher.wizard import parse_setup_args, real_env, run_setup
 
 LAUNCHER_COMMANDS = ("setup", "pull", "run", "doctor", "help")
 # The binary's own commands. A test compares this list with command_spec() in src/main.mojo.
-BINARY_COMMANDS = ("inspect", "tokenize", "logits")
+BINARY_COMMANDS = ("chat", "inspect", "tokenize", "logits")
 
 
 def help_text(style: Style) -> str:
@@ -38,13 +38,14 @@ def help_text(style: Style) -> str:
         row("run", "generate text from a prompt; the binary's own flags pass through"),
         row("doctor", "check platform, toolchain, binary, GPU and model; changes nothing"),
         row("help", "show this text"),
-        "  inspect, tokenize and logits go to the binary unchanged, after the build is current.",
+        "  chat, inspect, tokenize and logits go to the binary unchanged, after the build is current.",
         "  --version prints the version from pyproject.toml and exits.",
         "",
         b("Options"),
         "  setup [--model MODEL] [--yes] [--no-model] [--offline]",
         "  pull [MODEL] [--offline]",
         "  doctor [--json]",
+        "  chat --model PATH [--system TEXT] [--context N] [--json]",
         '  run "PROMPT" [-m MODEL] [--device auto|cpu|gpu] [--offline] [binary flags]',
         "",
         '  A prompt that starts with - goes after --: ./mojo-dllm run -- "-5 plus 3?"',
