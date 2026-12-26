@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import pytest
 
 from launcher import build, probes
 from launcher.errors import LauncherError
+from launcher.hub import Hub
 from launcher.probes import read_mojo_pin, read_project_version
 from launcher.verified import VerifiedStore
 
@@ -107,6 +109,41 @@ def test_the_default_model_lookup_names_a_launcher_error_and_an_os_error() -> No
         None, "the repo has no .gguf file")
     assert probes.cached_default_model(Failing(PermissionError(13, "Permission denied"))) == (
         None, "Permission denied")
+
+
+def _cached_llada(cache: Path, filename: str) -> Path:
+    snapshot = cache / "models--mradermacher--LLaDA-8B-Instruct-GGUF" / "snapshots" / "rev1"
+    snapshot.mkdir(parents=True)
+    (snapshot / filename).write_bytes(b"gguf")
+    return snapshot
+
+
+def test_the_default_model_lookup_finds_the_cached_file(tmp_path: Path) -> None:
+    snapshot = _cached_llada(tmp_path, "m.Q4_K_M.gguf")
+    assert probes.cached_default_model(Hub(tmp_path, offline=True)) == (snapshot / "m.Q4_K_M.gguf", None)
+
+
+def test_a_default_model_not_downloaded_yet_is_not_an_error(tmp_path: Path) -> None:
+    assert probes.cached_default_model(Hub(tmp_path / "absent", offline=True)) == (None, None)
+    assert probes.cached_default_model(Hub(tmp_path, offline=True)) == (None, None)
+
+
+def test_another_quant_in_the_cache_is_not_an_error(tmp_path: Path) -> None:
+    _cached_llada(tmp_path, "m.Q2_K.gguf")
+    assert probes.cached_default_model(Hub(tmp_path, offline=True)) == (None, None)
+
+
+@pytest.mark.parametrize("depth", [0, 1, 2, 3], ids=["snapshot", "snapshots", "repo", "cache"])
+def test_a_cache_that_cannot_be_read_is_an_error(tmp_path: Path, depth: int) -> None:
+    snapshot = _cached_llada(tmp_path / "hub", "m.Q4_K_M.gguf")
+    locked = (snapshot, *snapshot.parents)[depth]
+    locked.chmod(0)
+    try:
+        if os.access(locked, os.R_OK):
+            pytest.skip("root ignores directory permissions")
+        assert probes.cached_default_model(Hub(tmp_path / "hub", offline=True)) == (None, "Permission denied")
+    finally:
+        locked.chmod(0o755)
 
 
 def _fake_machine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, libc: str = "glibc",

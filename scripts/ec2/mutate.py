@@ -355,7 +355,7 @@ def main() -> int:
             for f in FILES:
                 shutil.copy2(pristine / f, tree / f)
             target = tree / fname
-            text = target.read_text()
+            text = target.read_text(encoding="utf-8")
             pairs = list(zip(old, new)) if isinstance(old, list) else [(old, new)]
             counts = [text.count(o) for o, _ in pairs]
             if any(c != 1 for c in counts):
@@ -364,8 +364,8 @@ def main() -> int:
                 continue
             for o, n in pairs:
                 text = text.replace(o, n)
-            target.write_text(text)
-            if target.read_text() == (pristine / fname).read_text():
+            target.write_text(text, encoding="utf-8")
+            if target.read_text(encoding="utf-8") == (pristine / fname).read_text(encoding="utf-8"):
                 print(f"!! {name}: the mutation did not change the file")
                 bad += 1
                 continue

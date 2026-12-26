@@ -16,6 +16,7 @@ Outputs (deterministic, seed 1234 unless noted):
   tests/fixtures/tiny-llada.gguf   2-layer LLaDA-shaped model, hidden 256, vocab 512
   tests/fixtures/tiny-llada.expected.f32
                                    numpy reference logits for TINY_TOKENS, row-major [L, vocab]
+  tests/fixtures/tiny-llada-chat.gguf tiny LLaDA weights plus a synthetic byte-level BPE tokenizer
   tests/fixtures/tiny-dream.gguf   2-layer Dream-shaped model (GQA, QKV bias) and its numpy logits
   tests/fixtures/tiny-dream.expected.f32
   tests/fixtures/malformed/        one-byte-damaged GGUF headers and metadata, separate seed 330032
@@ -173,22 +174,27 @@ def rope_norm(x: np.ndarray, theta: float) -> np.ndarray:
     return out.astype(np.float32)
 
 
+def tiny_llada_metadata(w: GGUFWriter) -> None:
+    c = TINY
+    w.add_uint32("llada.block_count", c["layers"])
+    w.add_uint32("llada.context_length", 4096)
+    w.add_uint32("llada.embedding_length", c["hidden"])
+    w.add_uint32("llada.feed_forward_length", c["ffn"])
+    w.add_uint32("llada.attention.head_count", c["heads"])
+    w.add_float32("llada.attention.layer_norm_rms_epsilon", TINY_EPS)
+    w.add_float32("llada.rope.freq_base", TINY_THETA)
+    w.add_uint32("llada.rope.dimension_count", c["head_dim"])
+    w.add_uint32("llada.vocab_size", c["vocab"])
+    w.add_bool("llada.attention.causal", False)
+    w.add_uint32("tokenizer.ggml.mask_token_id", c["mask"])
+
+
 def tiny_llada() -> None:
     c = TINY
     h, f, v = c["hidden"], c["ffn"], c["vocab"]
     rng = stream(TINY_LLADA_SKIP)
     w = GGUFWriter(str(OUT / "tiny-llada.gguf"), "llada")
-    w.add_uint32("llada.block_count", c["layers"])
-    w.add_uint32("llada.context_length", 4096)
-    w.add_uint32("llada.embedding_length", h)
-    w.add_uint32("llada.feed_forward_length", f)
-    w.add_uint32("llada.attention.head_count", c["heads"])
-    w.add_float32("llada.attention.layer_norm_rms_epsilon", TINY_EPS)
-    w.add_float32("llada.rope.freq_base", TINY_THETA)
-    w.add_uint32("llada.rope.dimension_count", c["head_dim"])
-    w.add_uint32("llada.vocab_size", v)
-    w.add_bool("llada.attention.causal", False)
-    w.add_uint32("tokenizer.ggml.mask_token_id", c["mask"])
+    tiny_llada_metadata(w)
 
     weights: dict[str, np.ndarray] = {}
 
@@ -251,6 +257,45 @@ def tiny_llada() -> None:
     logits = (x @ weights["output.weight"].T).astype(np.float32)
     logits.tofile(OUT / "tiny-llada.expected.f32")
     print("tiny logits std", float(logits.std()), "argmax", logits.argmax(-1).tolist())
+
+
+def tiny_llada_chat() -> None:
+    """Reuse the tiny model's tensors and give every embedding row a tokenizer ID."""
+    byte_tokens = []
+    extra = 256
+    for byte in range(256):
+        if 33 <= byte <= 126 or 161 <= byte <= 172 or 174 <= byte <= 255:
+            byte_tokens.append(chr(byte))
+        else:
+            byte_tokens.append(chr(extra))
+            extra += 1
+    normal = byte_tokens + ["hi", "us", "er", "user"]
+    control = ["<|startoftext|>", "<|endoftext|>", "<|start_header_id|>", "<|end_header_id|>", "<|eot_id|>"]
+    reserved = [f"<|reserved_{i}|>" for i in range(len(normal) + len(control), TINY["mask"])]
+    tokens = normal + control + reserved + ["<|mdm_mask|>"]
+    types = [1] * len(normal) + [3] * len(control) + [5] * len(reserved) + [3]
+
+    base = GGUFReader(str(OUT / "tiny-llada.gguf"))
+    w = GGUFWriter(str(OUT / "tiny-llada-chat.gguf"), "llada")
+    tiny_llada_metadata(w)
+    w.add_string("tokenizer.ggml.model", "gpt2")
+    w.add_string("tokenizer.ggml.pre", "bailingmoe")
+    w.add_array("tokenizer.ggml.tokens", tokens)
+    w.add_array("tokenizer.ggml.token_type", types)
+    w.add_array("tokenizer.ggml.merges", ["h i", "u s", "e r", "us er"])
+    w.add_uint32("tokenizer.ggml.bos_token_id", 260)
+    w.add_uint32("tokenizer.ggml.eos_token_id", 261)
+    w.add_bool("tokenizer.ggml.add_bos_token", True)
+    for tensor in base.tensors:
+        data = np.array(tensor.data)
+        if tensor.tensor_type == Q.F32:
+            w.add_tensor(tensor.name, data)
+        else:
+            w.add_tensor(tensor.name, data, raw_shape=data.shape, raw_dtype=tensor.tensor_type)
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
 
 
 DREAM: dict[str, int] = dict(vocab=512, hidden=256, heads=4, kv_heads=2, head_dim=64, ffn=512, layers=2, mask=510)
@@ -887,6 +932,26 @@ def diffusion_gemma() -> None:
     out = OUT / "diffusion-gemma"
     out.mkdir(parents=True, exist_ok=True)
     k = lambda name: GEMMA_KEY + name  # noqa: E731
+    eb = {
+        "diffusion.eb_max_steps": ("u32", 17),
+        "diffusion.eb_t_min": ("f32", 0.25),
+        "diffusion.eb_t_max": ("f32", 0.75),
+        "diffusion.eb_entropy_bound": ("f32", 0.125),
+        "diffusion.eb_stability_threshold": ("u32", 3),
+        "diffusion.eb_confidence_threshold": ("f32", 0.03125),
+    }
+    write_gemma(out / "eb-defaults.gguf", keys=eb)
+    write_gemma(out / "eb-bound-only.gguf", keys={"diffusion.eb_entropy_bound": ("f32", 0)})
+    for key, (kind, _) in eb.items():
+        wrong_type = ("bool", True) if kind == "u32" else ("u32", 2)
+        write_gemma(out / f"wrong-type-{key}.gguf", keys={key: wrong_type}, tensors="none")
+    for key, kind, value in [
+        ("diffusion.eb_max_steps", "u32", 0),
+        ("diffusion.eb_t_max", "f32", 0.0),
+        ("diffusion.eb_entropy_bound", "f32", -1.0),
+        ("diffusion.eb_confidence_threshold", "f32", float("nan")),
+    ]:
+        write_gemma(out / f"invalid-{key}.gguf", keys={key: (kind, value)}, tensors="none")
     pattern, kv = k("attention.sliding_window_pattern"), k("attention.head_count_kv")
 
     # Metadata only: the reader refuses before it looks at a tensor.
@@ -1048,6 +1113,7 @@ def generate_all() -> None:
     """Every fixture, in dependency order: gemma4_tiny and gpt2_tiny come last because they read nothing earlier."""
     kquants()
     tiny_llada()
+    tiny_llada_chat()
     tiny_dream()
     malformed()
     dequant_types()
@@ -1074,7 +1140,7 @@ def sync(staging: pathlib.Path, final: pathlib.Path) -> list[str]:
     """
     made = sorted(str(p.relative_to(staging)) for p in staging.rglob("*") if p.is_file() and p.name != MANIFEST)
     manifest = final / MANIFEST
-    previous = manifest.read_text().splitlines() if manifest.is_file() else []
+    previous = manifest.read_text(encoding="utf-8").splitlines() if manifest.is_file() else []
     removed = []
     for rel in previous:
         target = final / rel
@@ -1092,8 +1158,8 @@ def sync(staging: pathlib.Path, final: pathlib.Path) -> list[str]:
         if not target.is_file() or target.read_bytes() != data:
             target.write_bytes(data)
     text = "\n".join(made) + "\n"
-    if not manifest.is_file() or manifest.read_text() != text:
-        manifest.write_text(text)
+    if not manifest.is_file() or manifest.read_text(encoding="utf-8") != text:
+        manifest.write_text(text, encoding="utf-8")
     return removed
 
 
@@ -1417,7 +1483,7 @@ def utf8_cases() -> None:
     assert sorted(differs) == [
         "four-byte-then-ascii-fourth", "four-byte-then-ascii-third", "three-byte-then-ascii-third", "truncated-four-byte", "truncated-three-byte",
     ], differs
-    (OUT / "utf8-cases.tsv").write_text("\n".join(lines) + "\n")
+    (OUT / "utf8-cases.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def entropy_rows() -> None:
@@ -1465,7 +1531,7 @@ def entropy_rows() -> None:
         argmax = int(np.argmax(row))
         values = " ".join(repr(float(v)) for v in row)
         lines.append(f"{name}\t{len(row)}\t{t!r}\t{u!r}\t{argmax}\t{entropy!r}\t{sampled}\t{values}")
-    (OUT / "entropy-rows.tsv").write_text("\n".join(lines) + "\n")
+    (OUT / "entropy-rows.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def unsupported_embedding() -> None:

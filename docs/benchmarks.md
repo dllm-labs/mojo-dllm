@@ -155,9 +155,8 @@ llama.cpp's `llama-bench` at the same token count).
 
 The table above is generated from `bench/results/*.json` by
 `scripts/bench_table.py`, and CI fails if a table differs from the evidence file
-it names. Two gaps are open: `--check` passes when a table marker is missing, a
-target file is missing, or the quality or eval evidence is deleted ([#141](https://github.com/dllm-labs/mojo-dllm/issues/141)), and an
-unknown mode exits 0 ([#142](https://github.com/dllm-labs/mojo-dllm/issues/142)).
+it names, if a required table marker or target file is missing, or if quality
+or eval evidence is missing. An unknown mode prints the usage line and exits 2.
 
 ## Benchmark environment
 

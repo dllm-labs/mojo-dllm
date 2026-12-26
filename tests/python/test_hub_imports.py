@@ -31,7 +31,7 @@ assert hub.list_files("o/r") == {{"m.Q4_K_M.gguf": 5}}
 assert hub.cached_path("o/r", "m.Q4_K_M.gguf") == snap / "m.Q4_K_M.gguf"
 assert hub.list_files("o/none") == {{}}
 path, why = probes.cached_default_model(hub)
-assert path is None and "local cache" in why, (path, why)
+assert (path, why) == (None, None), (path, why)
 leaked = sorted(m for m in sys.modules if m.split(".")[0] in ("huggingface_hub", "httpx2", "httpx"))
 print("leaked:", leaked)
 """

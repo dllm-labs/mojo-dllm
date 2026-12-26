@@ -41,7 +41,7 @@ def emit(name: str, ranges: list[tuple[int, int]]) -> str:
 
 
 def main() -> int:
-    src = pathlib.Path(sys.argv[1]).read_text()
+    src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
     block = src.split("unicode_ranges_flags = {", 1)[1].split("};", 1)[0]
     pairs = [(int(a, 16), int(b, 16)) for a, b in re.findall(r"\{0x([0-9A-Fa-f]+),\s*0x([0-9A-Fa-f]+)\}", block)]
     ws_block = src.split("unicode_set_whitespace = {", 1)[1].split("};", 1)[0]
@@ -61,7 +61,7 @@ def main() -> int:
         + "\n"
         + f"comptime WHITESPACE_HIGH: List[Int] = [{', '.join(str(c) for c in ws_hi)}]\n"
     )
-    out.write_text(text)
+    out.write_text(text, encoding="utf-8")
     print(f"letters {len(letters)} ranges, numbers {len(numbers)} ranges, whitespace {len(ws_hi)} -> {out}")
     return 0
 

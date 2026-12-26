@@ -12,7 +12,7 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LOGO = (ROOT / "assets/logo/mojo-dllm.svg").read_text()
+LOGO = (ROOT / "assets/logo/mojo-dllm.svg").read_text(encoding="utf-8")
 
 _m = re.search(r"<defs>(.*?)</defs>", LOGO, re.S)
 if _m is None:
@@ -63,8 +63,8 @@ def social() -> str:
 
 
 def main() -> None:
-    (ROOT / "assets/logo/wordmark.svg").write_text(wordmark())
-    (ROOT / "assets/social-preview.svg").write_text(social())
+    (ROOT / "assets/logo/wordmark.svg").write_text(wordmark(), encoding="utf-8")
+    (ROOT / "assets/social-preview.svg").write_text(social(), encoding="utf-8")
     print("wrote assets/logo/wordmark.svg and assets/social-preview.svg")
 
 

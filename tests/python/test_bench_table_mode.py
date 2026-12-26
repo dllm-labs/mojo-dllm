@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -75,3 +76,10 @@ def test_a_mode_with_allow_noisy_runs_and_passes_the_flag_on(site: Path, monkeyp
     assert run(["--allow-noisy", "--write"]) == 0
     assert seen == [True, True]
     assert run(["--check"]) == 0 and seen == [True, True, False]
+
+
+def test_check_reads_utf8_whatever_the_locale_encoding_is():
+    """The evidence and the documents are UTF-8, also where Python defaults to another encoding, as on Windows (#341)."""
+    env = dict(os.environ, PYTHONUTF8="0", PYTHONCOERCECLOCALE="0", LC_ALL="C")
+    r = subprocess.run([sys.executable, str(SCRIPT), "--check"], capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr

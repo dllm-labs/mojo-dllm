@@ -105,7 +105,7 @@ def load() -> dict[str, dict]:
         raise SystemExit("bench_table: no result files under bench/results")
     groups: dict[str, dict] = {}
     for f in files:
-        doc = json.loads(f.read_text())
+        doc = json.loads(f.read_text(encoding="utf-8"))
         if doc.get("partial", True):
             raise SystemExit(f"bench_table: {f.name} is a partial run; finish or delete it")
         if doc["config"].get("kind") == "fairness":
@@ -136,7 +136,7 @@ def load() -> dict[str, dict]:
 def fairness() -> str:
     """Thread sweep and forward-pass-only tables from the fairness result files."""
     files = sorted((ROOT / "bench" / "results").glob("*.json"))
-    docs = [(f, json.loads(f.read_text())) for f in files]
+    docs = [(f, json.loads(f.read_text(encoding="utf-8"))) for f in files]
     docs = [(f, d) for f, d in docs if d["config"].get("kind") == "fairness"]
     out: list[str] = []
     for f, doc in sorted(docs, key=lambda fd: is_gpu(fd[1])):
@@ -390,7 +390,7 @@ def parity() -> tuple[str, str]:
         raise SystemExit("bench_table: no parity evidence under bench/parity")
     newest: dict[tuple[str, str, str], tuple[pathlib.Path, dict]] = {}
     for f in files:
-        doc = json.loads(f.read_text())
+        doc = json.loads(f.read_text(encoding="utf-8"))
         try:
             validate_parity(doc)
         except ParityError as e:
@@ -468,7 +468,7 @@ def quality() -> str:
         return ""
     out: list[str] = []
     for f in files:
-        doc = json.loads(f.read_text())
+        doc = json.loads(f.read_text(encoding="utf-8"))
         if out:
             out.append("")
         out += [
@@ -542,7 +542,7 @@ def eval_table(allow_noisy: bool = False) -> str:
     full: dict[tuple, tuple] = {}
     timed: dict[tuple, tuple] = {}
     for f in sorted((ROOT / "bench" / "eval").glob("*-vs-*.json")):
-        doc = json.loads(f.read_text())
+        doc = json.loads(f.read_text(encoding="utf-8"))
         if doc.get("limit") and not allow_noisy:
             refuse_unclean_timing(f, doc)
         (timed if doc.get("limit") else full)[tuple(doc["arms"])] = (f, doc)
@@ -640,7 +640,7 @@ def main(argv: list[str] | None = None) -> int:
         rel = t.relative_to(ROOT).as_posix()
         if not t.exists():
             raise SystemExit(f"bench_table: {rel} does not exist, so its tables cannot be checked")
-        cur = t.read_text()
+        cur = t.read_text(encoding="utf-8")
         new = cur
         for key, (start, end) in MARKERS.items():
             held = start in cur or end in cur
@@ -653,7 +653,7 @@ def main(argv: list[str] | None = None) -> int:
                                  "is empty); restore the evidence or remove the markers")
             new = splice(new, tables[key], start, end, rel)
         if mode == "--write":
-            t.write_text(new)
+            t.write_text(new, encoding="utf-8")
             print(f"bench_table: wrote {rel}")
         elif new != cur:
             bad.append(rel)

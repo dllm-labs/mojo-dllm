@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import os
 import shutil
 import subprocess
@@ -22,6 +23,15 @@ BOOLEAN_FLAGS = (
     "--verbose", "--full-logits", "--no-chat", "--dump-step-stats",
     "--json", "--visual", "--no-early-stop", "--no-suppress-mask", "--dual-cache",
 )
+# Flags of the binary's `run` that take a value. A test compares this list with
+# command_spec() in src/main.mojo.
+VALUE_FLAGS = (
+    "--model", "--prompt", "--prompt-file", "--max-tokens", "--steps", "--block-length",
+    "--temperature", "--remasking", "--threshold", "--eps", "--seed", "--threads", "--device",
+    "--visual-interval", "--eb-steps", "--eb-t-min", "--eb-t-max", "--eb-bound",
+    "--eb-stability", "--eb-confidence",
+)
+RUN_FLAGS = ("--offline", "-m", *BOOLEAN_FLAGS, *VALUE_FLAGS)
 EXAMPLE = './mojo-dllm run "Explain speculative decoding in two sentences."'
 
 
@@ -33,6 +43,19 @@ class RunArgs:
     offline: bool
     passthrough: list[str]
     prompt_file: str | None = None
+
+
+def _unknown_flag(flag: str) -> str:
+    # `--temp` is the start of one flag only: --temperature, although difflib finds --steps closer.
+    starts = [f for f in RUN_FLAGS if len(flag) > 2 and f.startswith(flag)]
+    close = starts if len(starts) == 1 else difflib.get_close_matches(flag, RUN_FLAGS, n=1)
+    if not close:
+        hint = ". A prompt that starts with a dash goes after --."
+    elif close[0] == "--prompt":
+        hint = "; pass the prompt as the first word, without --prompt."
+    else:
+        hint = f"; did you mean {close[0]}?"
+    return f"unknown flag {flag!r}{hint} Example: {EXAMPLE}"
 
 
 def parse_run_args(argv: list[str]) -> RunArgs:
@@ -55,9 +78,11 @@ def parse_run_args(argv: list[str]) -> RunArgs:
         elif arg == "--prompt":
             raise UsageError(f"pass the prompt as the first word, without --prompt. Example: {EXAMPLE}")
         elif arg.startswith("-"):
+            flag, _, value = arg.partition("=")
+            if flag not in RUN_FLAGS:
+                raise UsageError(_unknown_flag(flag))
             if "=" in arg:
                 # The binary's parser has no --flag=value form either: say what to write instead.
-                flag, _, value = arg.partition("=")
                 fix = f"{flag} {value}" if flag not in BOOLEAN_FLAGS else flag
                 raise UsageError(f"{arg} is not supported: write {fix} (the flag and its value are separate arguments)")
             if arg in BOOLEAN_FLAGS:

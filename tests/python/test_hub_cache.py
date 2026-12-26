@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
 from launcher.hub import Hub, hf_cache_dir
 
 HOME = Path("/home/u")
@@ -13,6 +15,15 @@ def test_cache_dir_precedence() -> None:
     assert hf_cache_dir({"HF_HOME": "/b"}, HOME) == Path("/b/hub")
     assert hf_cache_dir({"XDG_CACHE_HOME": "/x"}, HOME) == Path("/x/huggingface/hub")
     assert hf_cache_dir({}, HOME) == HOME / ".cache/huggingface/hub"
+
+
+@pytest.mark.parametrize("home", ["~", "$HOME", "${HOME}"])
+def test_cache_dir_expands_the_home_directory(monkeypatch: pytest.MonkeyPatch, home: str) -> None:
+    # huggingface_hub expands these too, so a path left as written is not where it downloads to.
+    monkeypatch.setenv("HOME", str(HOME))
+    assert hf_cache_dir({"HF_HUB_CACHE": f"{home}/hub"}, HOME) == HOME / "hub"
+    assert hf_cache_dir({"HF_HOME": f"{home}/models"}, HOME) == HOME / "models/hub"
+    assert hf_cache_dir({"XDG_CACHE_HOME": f"{home}/c"}, HOME) == HOME / "c/huggingface/hub"
 
 
 def _snapshot(cache: Path, repo: str, rev: str, name: str, mtime: float, content: bytes = b"12345") -> Path:

@@ -35,10 +35,11 @@ machine with a GPU, the GPU tests that CI only builds:
 | build | `scripts/build.sh` | any compiler warning (`-Werror`) |
 | embedded build commit | `scripts/check_build_id.sh` | the built binary does not report the expected commit, or a build without Git metadata does not report `unknown` |
 | tests | `scripts/run-tests.sh` | a test fails, a file runs zero tests, the total differs from `tests/test-count.txt`, or a file's count differs from `tests/test-counts.txt` |
+| Python benchmark tool tests | `uv run --frozen --only-group fixtures bash scripts/run-py-tests.sh` | a benchmark evidence test fails, skips, runs zero tests, the total differs from `tests/py/test-count.txt`, or Python/numpy is missing |
 | launcher tests | `uv run --locked --only-group test pytest tests/python -q` | a test of the `./mojo-dllm` launcher fails |
 | script lock | `uv lock --script mojo-dllm --check` | `mojo-dllm.lock` is missing, or the `# dependencies` header of `./mojo-dllm` no longer matches it. After you change the pin, run `uv lock --script mojo-dllm` and commit the lock |
 | shellcheck, yamllint, markdownlint | `shellcheck --severity=warning scripts/*.sh scripts/ec2/*.sh scripts/review/*.sh .githooks/*`; `uv run --frozen --only-group lint yamllint --strict .github`; `markdownlint-cli2 "*.md" "docs/**/*.md" "assets/*.md" ".github/*.md" "#node_modules"` | any of the three reports a finding |
-| claims | `uv run --no-project python scripts/bench_table.py --check` | a table in the README, `docs/benchmarks.md` or `docs/correctness.md` differs from what `bench/results`, `bench/parity`, `bench/quality` and `bench/eval` render (a missing table marker, target file or quality or eval evidence passes, [#141](https://github.com/dllm-labs/mojo-dllm/issues/141); an unknown mode exits 0, [#142](https://github.com/dllm-labs/mojo-dllm/issues/142)) |
+| claims | `uv run --no-project python scripts/bench_table.py --check` | a table in the README, `docs/benchmarks.md` or `docs/correctness.md` differs from what `bench/results`, `bench/parity`, `bench/quality` and `bench/eval` render, a required table marker or target file is missing, or quality or eval evidence is missing; an unknown mode exits 2 |
 | docs | `mdbook build` + `scripts/check_links.py` | a relative link is broken |
 | action pins | `scripts/verify-action-pins.sh` (needs an authenticated `gh`) | a pinned SHA is not the tag its comment names, or the TruffleHog `version` input is missing or is not that tag without the `v` ([#146](https://github.com/dllm-labs/mojo-dllm/issues/146)) |
 | eval self-test | `uv run --no-project python bench/eval_gsm8k.py --self-test` | answer extraction or the paired statistics break, or `gsm8k-200.jsonl` is not 200 rows with numeric answers |
@@ -58,6 +59,13 @@ GPU.
 `scripts/ci-local.sh --list` prints the id of each step, one per line, and
 `scripts/ci-local.sh --help` shows the options. The script rejects an
 argument it does not know.
+
+`scripts/ci-local.sh --only ID[,ID...]` runs only the steps you name, for
+example `scripts/ci-local.sh --only format,build`. A partial run prints
+`partial run` in its summary header and on its last line; only the full run
+and the pre-push hook cover every gate. A selected step whose tool is
+missing still fails, and `--only gpu-tests` on a machine without an NVIDIA
+GPU exits 1.
 
 The launcher tests run `pytest -rs`, so every skip is listed in the summary,
 and `tests/python/skip_policy.py` fails the run on a skip that
@@ -89,7 +97,7 @@ live in `tests/fixtures/` and come from scripts, never from hand:
 
 | Fixture | Made by | Checks |
 |---|---|---|
-| `kquants.gguf`, `bad-magic.gguf`, `tiny-llada.gguf`, `tiny-llada.expected.f32`, `tiny-dream.gguf`, `tiny-dream.expected.f32`, `malformed/`, `metadata/`, `gen_fixtures.manifest` | `scripts/gen_fixtures.py` | GGUF parsing and rejection, decoders, `ModelConfig` validation, the forward pass against a numpy reference |
+| `kquants.gguf`, `bad-magic.gguf`, `tiny-llada.gguf`, `tiny-llada-chat.gguf`, `tiny-llada.expected.f32`, `tiny-dream.gguf`, `tiny-dream.expected.f32`, `malformed/`, `metadata/`, `gen_fixtures.manifest` | `scripts/gen_fixtures.py` | GGUF parsing and rejection, decoders, `ModelConfig` validation, the forward pass against a numpy reference, and `tokenize` and `run` with a synthetic tokenizer |
 | `tiny-diffusion-gemma.gguf`, `diffusion-gemma/` | `scripts/gen_fixtures.py` | the `diffusion-gemma` config (seed 610061): a 2-layer model with one sliding and one global layer, 4 experts, the tensor names and types of the real file, and one file per refusal (metadata only, or zero-filled tensors) |
 | `tiny-diffusion-gemma.p0sc.case`, `.p9.case`, `.p9sc.case`, `.p150.case`, `.p150sc.case` (`tiny-diffusion-gemma.*.case`) | `scripts/gen_fixtures.py` (the forward pass is `scripts/dg_numpy.py`) | the tokens and numpy logits that `logits` on the tiny DiffusionGemma file must reproduce, for a prompt of 0, 9 and 150 tokens, with and without self-conditioning (`sc`) |
 | `entropy-rows.tsv` | `scripts/gen_fixtures.py` (seed 65065, so no other fixture changes) | logits rows with the numpy f64 argmax, entropy and inverse-CDF draw that `tests/test_entropy_bound.mojo` pins |
@@ -237,8 +245,10 @@ it. The benchmark harness kills any process named
 development machine kept starting mid-benchmark. Set `"kill_pytest": false`
 in a config to turn that off; the GPU configs (`bench/config-gpu.json`,
 `bench/config-dream-gpu.json`) do, since a GPU run leaves the CPU nearly idle.
-They compare `--device gpu` with llama.cpp's diffusion example built with
-CUDA in `build-cuda/`:
+The fair-run configs (`bench/config-fair-cpu.json`,
+`bench/config-fair-gpu.json`) also set it to false. The GPU configs compare
+`--device gpu` with llama.cpp's diffusion example built with CUDA in
+`build-cuda/`:
 
 ```bash
 cmake -B build-cuda -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=86

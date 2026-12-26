@@ -60,7 +60,7 @@ def main() -> int:
     broken = []
     md_files = [p for p in ROOT.glob("*.md")] + list((ROOT / "docs").rglob("*.md"))
     for f in md_files:
-        for target in markdown_targets(f.read_text()):
+        for target in markdown_targets(f.read_text(encoding="utf-8")):
             if not is_relative(target):
                 continue
             path = target.split("#", 1)[0]
@@ -71,7 +71,7 @@ def main() -> int:
                 broken.append(f"{f.relative_to(ROOT)} -> {target}")
     book = ROOT / "book"
     for f in book.rglob("*.html") if book.exists() else []:
-        for target in HTML_LINK.findall(f.read_text(errors="replace")):
+        for target in HTML_LINK.findall(f.read_text(encoding="utf-8", errors="replace")):
             if not is_relative(target):
                 continue
             path = target.split("#", 1)[0].split("?", 1)[0]

@@ -32,7 +32,7 @@ def main(argv: list[str]) -> int:
         print(f"!! no case folders under {out}" + (f" named {only}" if only else ""))
         return 1
     for case in cases:
-        meta = json.loads((case / "case.json").read_text())
+        meta = json.loads((case / "case.json").read_text(encoding="utf-8"))
         vocab = meta["n_vocab"]
         for v in parity.DG_VARIANTS:
             ref, mojo = case / f"{v}.ref.f32", case / f"{v}.mojo.f32"

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Protocol, TextIO
 
 from launcher.errors import LauncherError
-from launcher.hub import snapshot_revision
+from launcher.hub import cached_repos, snapshot_revision
 from launcher.ui import human_size
 from launcher.verified import VerifiedStore
 
@@ -23,6 +23,10 @@ DEFAULT_QUANTS = ("Q4_K_M", "Q4_K_S", "Q6_K")
 # Owner and name never start with "." or "-", so "..", "./x" and "-x/y" are not repos.
 _REPO = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*/[A-Za-z0-9_][A-Za-z0-9._-]*(:[A-Za-z0-9._-]+)?$")
 _SHARD = re.compile(r"-\d{5}-of-\d{5}")
+
+
+class NoModelFile(LauncherError):
+    """The repo's listing was read and holds no file that fits the reference."""
 
 
 class Hub(Protocol):
@@ -77,13 +81,50 @@ def _has_quant(name: str, quant: str) -> bool:
     return re.search(rf"(?<![A-Za-z0-9]){re.escape(quant)}(?![A-Za-z0-9_])", name, re.I) is not None
 
 
+_QUANT = re.compile(r"(?<![A-Za-z0-9])((?:IQ|Q)[0-9][A-Za-z0-9_]*|BF16|F16|F32)(?=\.gguf$)", re.I)
+
+
+def quant_of(filename: str) -> str:
+    """The quant named at the end of a GGUF file name (m.Q4_K_M.gguf gives Q4_K_M), or "?" when it names none."""
+    match = _QUANT.search(filename)
+    return match.group(1).upper() if match else "?"
+
+
+@dataclass(frozen=True)
+class CachedModel:
+    repo: str
+    filename: str
+    path: Path
+    size: int
+    quant: str
+    verified: bool
+
+
+def list_cached(hub: Hub, store: VerifiedStore) -> list[CachedModel]:
+    """Every GGUF file in the Hugging Face cache, sorted by (repo, filename).
+
+    Pass a hub built with offline=True, so that list_files reads the cache and never the network. A file name
+    that two revisions hold gives one entry, the newest revision's.
+    """
+    models = []
+    for repo in cached_repos(hub.cache_dir):
+        for filename in sorted(hub.list_files(repo)):
+            path = hub.cached_path(repo, filename)
+            if path is None:
+                continue
+            models.append(
+                CachedModel(repo, filename, path, path.stat().st_size, quant_of(filename), store.is_verified(path))
+            )
+    return sorted(models, key=lambda m: (m.repo, m.filename))
+
+
 def pick_gguf(files: Sequence[str], quant: str | None) -> str:
     ggufs = [
         f for f in files
         if f.endswith(".gguf") and not _SHARD.search(f) and not f.rsplit("/", 1)[-1].lower().startswith("mmproj")
     ]
     if not ggufs:
-        raise LauncherError("the repo has no .gguf file (split shards are not supported)")
+        raise NoModelFile("the repo has no .gguf file (split shards are not supported)")
     wanted = (quant,) if quant else DEFAULT_QUANTS
     for q in wanted:
         for name in ggufs:
@@ -91,8 +132,8 @@ def pick_gguf(files: Sequence[str], quant: str | None) -> str:
                 return name
     listing = "\n".join(f"  {f}" for f in ggufs)
     if quant:
-        raise LauncherError(f"no GGUF file matches quant {quant}\nAvailable GGUF files:\n{listing}")
-    raise LauncherError(
+        raise NoModelFile(f"no GGUF file matches quant {quant}\nAvailable GGUF files:\n{listing}")
+    raise NoModelFile(
         "the repo has no Q4_K_M, Q4_K_S or Q6_K file, the quants mojo-dllm can load\n"
         f"Available GGUF files:\n{listing}\n"
         "Pick one with owner/repo:QUANT, for example owner/repo:Q4_K_M."
@@ -103,7 +144,7 @@ def plan_model(ref: ModelRef, hub: Hub) -> ModelPlan:
     assert ref.repo is not None
     files = hub.list_files(ref.repo)
     if hub.offline and not files:
-        raise LauncherError(
+        raise NoModelFile(
             f"{ref.repo} ({ref.quant or 'default quant'}) has no GGUF file in the local cache "
             f"({hub.cache_dir}), and offline mode is on.\n"
             f"On a connected machine run ./mojo-dllm pull {ref.repo}"
