@@ -130,3 +130,153 @@ This means the default model is not in the cache. The fix `doctor` prints:
 `doctor` shows its path followed by `(not verified against its sha256)`. If
 the cache cannot be read, it reports `cannot look for llada-8b in the Hugging Face cache: REASON`.
 All three cases print the same fix.
+
+## Model and download errors
+
+The sections from here on cover messages from `./mojo-dllm` itself. Each heading
+copies the start of a message, which the launcher prints after `error:` unless
+the entry says otherwise.
+
+### no such file: PATH
+
+The model argument ends in `.gguf` and is not an existing file. Check the path,
+or use `llada-8b` to download the default model.
+
+### unknown model 'TEXT'
+
+The model argument is not an existing file, does not end in `.gguf`, is not
+`llada-8b` and does not have the form `owner/repo[:QUANT]`. Pass a path to a
+`.gguf` file, the alias `llada-8b`, or `owner/repo[:QUANT]`.
+
+### the repo has no .gguf file (split shards are not supported)
+
+The repo lists no `.gguf` file once split shards (names like
+`-00001-of-00002`) and `mmproj` files are left out. The message prints no
+command.
+
+### no GGUF file matches quant QUANT
+
+No file name in the repo contains the quant you asked for, as in
+`owner/repo:QUANT`; `llada-8b` asks for `Q4_K_M`. With `--offline`, only the
+files in the cache count. The message lists the available GGUF files, one name
+per line, and prints no command.
+
+### REPO (QUANT) has no GGUF file in the local cache (DIR), and offline mode is on
+
+`--offline` or `HF_HUB_OFFLINE=1` is set and the cache holds no `.gguf` file
+for the repo. QUANT reads `default quant` when you gave none. On a connected
+machine run `./mojo-dllm pull REPO[:QUANT]`, then copy the cache over or run
+again without `--offline`.
+
+### Hugging Face reported no sha256 for LABEL, so the download cannot be verified
+
+The hub reports no LFS hash for the file. LABEL is the repo and the file name.
+The launcher deletes the file from the cache before it prints this, although
+the message does not say so. It prints no command.
+
+### sha256 of LABEL does not match the hub's
+
+The file's sha256 differs from the one the hub reports. This can follow a new
+download or the first check of a file that was already in the cache. The
+launcher has deleted the file. Run the command again to download it fresh.
+
+### REPO is gated
+
+Hugging Face refused access because the repo is gated. Accept its terms on
+huggingface.co, then set `HF_TOKEN` to a token that can read it.
+
+### REPO was not found on Hugging Face, or it is private
+
+The hub reported that it cannot find the repo. Check the name, or set
+`HF_TOKEN` for a private repo.
+
+### could not reach Hugging Face for REPO: REASON
+
+The connection to the hub failed while the launcher listed, downloaded or
+checked the file. Check the network, or add `--offline` to use files already in
+the cache.
+
+## setup errors
+
+### MESSAGE. Usage: ./mojo-dllm setup [--model MODEL] [--yes] [--no-model] [--offline]
+
+`setup` got an argument it does not accept, and the exit status is 2. MESSAGE
+says which, for example `unrecognized arguments: extra` or
+`argument --model: expected one argument`. Run `setup` with the options in the
+usage line.
+
+### uv sync --frozen failed
+
+`uv sync --frozen` exited with an error. Check the network, then run
+`./mojo-dllm setup` again.
+
+### the smoke test failed
+
+The short `run` that ends `setup` exited with an error. It asks the binary for
+16 tokens in 8 steps. Run `./mojo-dllm doctor` to see what is wrong.
+
+### this machine does not meet the requirements above
+
+The platform, glibc or cpu check failed, and the lines above the message show
+which one. Fix it, then run `./mojo-dllm setup` again. See the
+[platform](#platform), [glibc](#glibc) and [cpu](#cpu) entries above.
+
+## run errors
+
+All of these exit with status 2. Where the message ends with an example, it is
+`./mojo-dllm run "Explain speculative decoding in two sentences."`.
+
+### unexpected argument 'WORD': quote the prompt
+
+`run` got a second word after the prompt, also when the words follow `--`. Put
+the prompt in quotes. The message prints the example.
+
+### pass the prompt as the first word, without --prompt
+
+You gave `--prompt` to `./mojo-dllm run`. Pass the prompt as the first word, as
+in the example.
+
+### FLAG needs a value
+
+A flag that takes a value is the last argument. Add the value after the flag.
+The message prints the example.
+
+### --device must be auto, cpu or gpu, not 'VALUE'
+
+The value of `--device` is none of the three. The message prints no command.
+
+### run needs a prompt or --prompt-file PATH
+
+`run` got no prompt word and no `--prompt-file`. Add one of them. The message
+prints the example.
+
+## pull errors
+
+### unknown option FLAG for pull
+
+`pull` got an argument that starts with `-` and is not `--offline`. The exit
+status is 2. The usage is `./mojo-dllm pull [MODEL] [--offline]`.
+
+### pull takes one model
+
+`pull` got two or more words that are not flags. The exit status is 2. The
+usage is `./mojo-dllm pull [MODEL] [--offline]`.
+
+## Build and GPU detection errors
+
+### cannot start PATH: REASON
+
+The operating system could not start the binary. Run `./mojo-dllm doctor` to
+check the build.
+
+### the build failed (bash scripts/build.sh); last 20 lines
+
+`bash scripts/build.sh` exited with an error. The message shows the last 20
+lines of its output. Run `./mojo-dllm doctor` to check the toolchain.
+
+### nvidia-smi printed a line the launcher cannot read: 'LINE'
+
+`run` and `setup` do not stop on this. `setup`, and `run` with `--device auto`
+(the default), continue on the CPU and give the reason in the `device:` line.
+`run --device gpu` passes your choice to the binary and warns that it could not
+be checked. `doctor` shows the same line as a warning, see [gpu](#gpu).
