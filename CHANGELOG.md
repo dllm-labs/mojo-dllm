@@ -10,6 +10,13 @@ release too and prints one warning line. Put the entry for a removal under
 
 ## [Unreleased]
 
+### Added
+
+- The `release` workflow releases a commit of `main` from the Actions tab, given a version and a full commit SHA. It
+  checks the version numbers and the CHANGELOG section at that commit, runs `scripts/ci-local.sh` there (the runner has
+  no GPU, so the GPU tests are skipped), then creates the annotated tag `vX.Y.Z` and a GitHub release with that section
+  as its notes. It attaches no binaries (issue #131).
+
 ### Changed
 
 - `bench/parity.py` drops `llada_bound`, which had no caller outside its tests, and a comment marks the legacy sidecar
