@@ -1,0 +1,118 @@
+---
+name: release
+
+# Releases a commit of main by hand: Actions, release, Run workflow, with a version and a full commit SHA. It checks
+# the pair, runs scripts/ci-local.sh at that commit (no GPU here, so the GPU tests are skipped), then creates the
+# annotated tag vX.Y.Z and a GitHub release whose notes are that version's CHANGELOG.md section. It attaches no
+# binaries (#105 is open). scripts/release.py comes from main, so a commit older than this file can be released.
+# The actions and tool versions are those of ci.yml (tests/python/test_release.py).
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the v, for example 0.5.0"
+        required: true
+        type: string
+      sha:
+        description: "Full 40-character SHA of the commit of main to release"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One release at a time, and a started one is never cancelled halfway.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the commit to release and the history of main
+          persist-credentials: false
+
+      - name: Check the version, the commit and that nothing is in the way
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_SHA: ${{ inputs.sha }}
+        run: python3 scripts/release.py check
+
+  gates:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020  # v7.0.0
+        with:
+          node-version: "22"
+
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        with:
+          version: "0.9.7"
+          enable-cache: false  # a release takes nothing that another run wrote
+
+      - name: Install markdownlint at its exact version
+        run: npm install --global markdownlint-cli2@0.23.2
+
+      - name: Install mdBook (checksum verified)
+        env:
+          MDBOOK_VERSION: "0.4.40"
+          MDBOOK_SHA256: "9ef07fd288ba58ff3b99d1c94e6d414d431c9a61fdb20348e5beb74b823d546b"
+        run: |
+          set -euo pipefail
+          curl -sSfL -o "$RUNNER_TEMP/mdbook.tar.gz" \
+            "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${MDBOOK_SHA256}  $RUNNER_TEMP/mdbook.tar.gz" | sha256sum --check --strict -
+          tar -xzf "$RUNNER_TEMP/mdbook.tar.gz" --directory /usr/local/bin
+
+      - name: Install the pinned Mojo toolchain
+        run: uv sync --frozen
+
+      - name: Run the gates of this commit (the GPU tests are skipped, the runner has no GPU)
+        env:
+          GH_TOKEN: ${{ github.token }}  # read only, for the action-pin check
+        run: |
+          set -o pipefail
+          bash scripts/ci-local.sh 2>&1 | tee "$RUNNER_TEMP/gates.log"
+
+      - name: Put the gate summary on the run page
+        if: ${{ !cancelled() }}
+        run: |
+          test -f "$RUNNER_TEMP/gates.log" || exit 0
+          {
+            echo 'This runner has no GPU: the GPU tests were not run.'
+            echo '```'
+            sed -n '/^==> summary/,$p' "$RUNNER_TEMP/gates.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: [check, gates]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Create the annotated tag and the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_SHA: ${{ inputs.sha }}
+        run: python3 scripts/release.py publish

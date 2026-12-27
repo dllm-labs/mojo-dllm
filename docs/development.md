@@ -351,9 +351,10 @@ runs a script that uses only the standard library. The fixture generators and
 
 ## Releasing
 
-A release is a version bump, a dated CHANGELOG section, a tag and a GitHub
-release. Pushing the tag and creating the release need write access to the
-repository. `X.Y.Z` stands for the new version.
+A release is a version bump, a dated CHANGELOG section, an annotated tag and a
+GitHub release. Running the release workflow, pushing a tag and creating a
+release need write access to the repository. `X.Y.Z` stands for the new
+version.
 
 1. Check that CI is green on the commit of `main` that you ship.
 2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`
@@ -369,29 +370,55 @@ repository. `X.Y.Z` stands for the new version.
 5. Commit the files that steps 2 and 3 changed (`CHANGELOG.md`,
    `pyproject.toml`, `src/main.mojo`, `uv.lock`) with the subject
    `Release X.Y.Z`, together with any other file that still names the old
-   version or milestone as current (for example `docs/plan.md`). Get the
-   commit onto `main`.
-6. Tag that commit. The existing tag `v0.1.0` is annotated and not signed:
+   version or milestone as current (`docs/cli.md` shows the version in its
+   `--version` example, and `docs/plan.md` names milestones). Get the commit
+   onto `main`.
+6. On GitHub open Actions, choose `release`, press Run workflow on the branch
+   `main`, and enter `X.Y.Z` and the full 40-character SHA of that commit.
+   The workflow (`.github/workflows/release.yml`):
+   - refuses the request unless `main` pointed at that commit, the three
+     version numbers and a `## [X.Y.Z]` CHANGELOG section there match the
+     version, `[Unreleased]` is empty there, and no tag or release `vX.Y.Z`
+     is in the way;
+   - runs `scripts/ci-local.sh` at that commit. The runner has no GPU, so the
+     GPU tests are skipped, and step 4 is the only run of them;
+   - creates the annotated, unsigned tag `vX.Y.Z` and a release whose notes are
+     the CHANGELOG section. It attaches no binaries.
+7. Check the result: `gh release view vX.Y.Z` shows the release, and
+   `git ls-remote origin 'refs/tags/vX.Y.Z^{}'` prints the SHA you gave.
 
-   ```bash
-   git tag -a vX.Y.Z -m "mojo-dllm X.Y.Z"
-   ```
+A failed run can be run again: it moves no tag, edits no release and creates
+only what is missing. If only the `publish` job failed, "Re-run failed jobs"
+does not repeat the gates.
 
-   For a signed tag use `git tag -s vX.Y.Z -m "mojo-dllm X.Y.Z"` and check it
-   with `git tag -v vX.Y.Z`.
-7. Push the tag with `git push origin vX.Y.Z`. Check from the remote side that
-   it arrived: `git ls-remote origin 'refs/tags/vX.Y.Z^{}'` prints the commit
-   that `git rev-parse 'vX.Y.Z^{commit}'` prints.
-8. Create the GitHub release with the CHANGELOG section as its notes. Skip this
-   step once the release workflow exists (#131): pushing the tag in step 7
-   then creates the release.
+### Releasing by hand
 
-   ```bash
-   notes="$(mktemp)"
-   awk -v v="X.Y.Z" '/^## \[/ { p = (index($0, "## [" v "]") == 1); next } p' CHANGELOG.md > "$notes"
-   test -s "$notes"
-   gh release create vX.Y.Z --verify-tag --title "mojo-dllm X.Y.Z" --notes-file "$notes"
-   ```
+Release by hand for a signed tag, or when the workflow cannot tag the commit:
+GitHub refuses a workflow's token a tag on a commit that adds or changes a file
+under `.github/workflows/` relative to `main`, so run the workflow before `main`
+changes a workflow file.
 
-   `test -s` stops the sequence when the section is missing or empty.
-   `gh release view vX.Y.Z` shows the result.
+Tag the commit (`v0.4.0` is signed; `v0.1.0` to `v0.3.0` are annotated and not
+signed):
+
+```bash
+git tag -a vX.Y.Z -m "mojo-dllm X.Y.Z" <sha>
+```
+
+For a signed tag use `git tag -s` in place of `git tag -a` and check it with
+`git tag -v vX.Y.Z`. Push it with `git push origin vX.Y.Z`, and check from the
+remote side that it arrived: `git ls-remote origin 'refs/tags/vX.Y.Z^{}'` prints
+the commit that `git rev-parse 'vX.Y.Z^{commit}'` prints. Then either run the
+workflow, which finds the tag and creates only the release, or create the
+release yourself from a checkout of the tag:
+
+```bash
+notes="$(mktemp)"
+awk -v v="X.Y.Z" '/^## \[/ { p = (index($0, "## [" v "]") == 1); next } p' CHANGELOG.md > "$notes"
+test -s "$notes"
+gh release create vX.Y.Z --verify-tag --title "mojo-dllm X.Y.Z" --notes-file "$notes"
+```
+
+`test -s` stops the sequence when the section is missing or empty.
+`gh release view vX.Y.Z` shows the result. A tag made on the web page "Draft a
+new release" is lightweight, and the workflow will not publish over it.
