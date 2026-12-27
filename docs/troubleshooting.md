@@ -196,6 +196,42 @@ The connection to the hub failed while the launcher listed, downloaded or
 checked the file. Check the network, or add `--offline` to use files already in
 the cache.
 
+### the repo has no Q4_K_M, Q4_K_S or Q6_K file, the quants mojo-dllm can load
+
+You named no quant, and no file name in the repo contains one of these three.
+With `--offline`, only the files in the cache count. The message lists the
+available GGUF files. Pick one with `owner/repo:QUANT`, for example
+`owner/repo:Q4_K_M`.
+
+### Hugging Face has no file FILENAME in REPO
+
+The hub returned no entry for this file when the launcher asked for its
+sha256, so the file cannot be verified. The message adds `at revision` and the
+start of the commit hash when the cached file belongs to one. It prints no
+command.
+
+### Hugging Face answered HTTP STATUS for REPO: REASON
+
+The hub answered with an HTTP error that the entries for a gated or a missing
+repo do not cover. Check the repo name and `HF_TOKEN`, or try again later.
+
+### cannot write to DIR for REPO: REASON
+
+The operating system returned an error while the launcher talked to the hub or
+stored the file. DIR is the model cache. Free space or fix the permissions
+there, or set `HF_HOME` to a writable directory. `HF_HUB_CACHE`, when set,
+names the cache instead of `HF_HOME`. The same message appears when the request
+for the file fails after the repo listing worked, for example on a timeout or a
+server error. REASON then starts with `An error happened while trying to locate
+the file on the Hub`, so check the network.
+
+### cannot record the check of NAME in PATH: REASON
+
+The file matched its sha256, but the launcher could not write that result to
+PATH, its `verified.json`. It keeps the model file and checks it again on the
+next run. Make the directory that holds PATH writable, or set `XDG_CACHE_HOME`
+to a directory that is.
+
 ## setup errors
 
 ### MESSAGE. Usage: ./mojo-dllm setup [--model MODEL] [--yes] [--no-model] [--offline]
@@ -221,9 +257,25 @@ The platform, glibc or cpu check failed, and the lines above the message show
 which one. Fix it, then run `./mojo-dllm setup` again. See the
 [platform](#platform), [glibc](#glibc) and [cpu](#cpu) entries above.
 
+### the smoke test did not finish within 300 s
+
+The smoke test was still running after 300 seconds. Run `./mojo-dllm doctor` to
+see what is wrong.
+
+### the smoke test printed nothing
+
+The smoke test exited with status 0 and wrote no text. Run `./mojo-dllm doctor`
+to see what is wrong.
+
+### the build finished but build/mojo-dllm does not exist
+
+The build step of `setup` ended without an error, and the binary is not there.
+Run `bash scripts/build.sh` and read its output.
+
 ## run errors
 
-All of these exit with status 2. Where the message ends with an example, it is
+All of these exit with status 2, except the prompt file error, which exits
+with status 1. Where the message ends with an example, it is
 `./mojo-dllm run "Explain speculative decoding in two sentences."`.
 
 ### unexpected argument 'WORD': quote the prompt
@@ -250,6 +302,29 @@ The value of `--device` is none of the three. The message prints no command.
 `run` got no prompt word and no `--prompt-file`. Add one of them. The message
 prints the example.
 
+### unknown flag 'FLAG'
+
+`run` does not know the flag. When a known flag is close, the message names it.
+Otherwise it says that a prompt that starts with a dash goes after `--`. It
+ends with the example.
+
+### ARG is not supported
+
+You wrote a known flag with `=`, for example `--steps=8`. Write what the
+message shows: the flag and its value as two arguments, or the flag alone when
+it takes no value.
+
+### --prompt-file and a prompt word cannot be combined
+
+`run` got both a prompt word and `--prompt-file`. Give the prompt one way. The
+message prints the example.
+
+### cannot read prompt file PATH: no such file, or it is a directory
+
+The `--prompt-file` path does not exist or names a directory. The launcher
+checks this before it builds or downloads anything. The message prints no
+command.
+
 ## pull errors
 
 ### unknown option FLAG for pull
@@ -261,6 +336,18 @@ status is 2. The usage is `./mojo-dllm pull [MODEL] [--offline]`.
 
 `pull` got two or more words that are not flags. The exit status is 2. The
 usage is `./mojo-dllm pull [MODEL] [--offline]`.
+
+## doctor errors
+
+### unknown option FLAG for doctor
+
+`doctor` got an argument that starts with `-` and is not `--json`, `-h` or
+`--help`. The exit status is 2. The usage is `./mojo-dllm doctor [--json]`.
+
+### unexpected argument 'WORD' for doctor
+
+`doctor` got a word that is not a flag, and it takes none. The exit status is 2.
+The usage is `./mojo-dllm doctor [--json]`.
 
 ## Build and GPU detection errors
 
@@ -280,3 +367,8 @@ lines of its output. Run `./mojo-dllm doctor` to check the toolchain.
 (the default), continue on the CPU and give the reason in the `device:` line.
 `run --device gpu` passes your choice to the binary and warns that it could not
 be checked. `doctor` shows the same line as a warning, see [gpu](#gpu).
+
+### cannot start bash scripts/build.sh: REASON
+
+The operating system could not start the build script. Install bash, then run
+`./mojo-dllm setup` again.
