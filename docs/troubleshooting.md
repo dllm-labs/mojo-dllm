@@ -193,8 +193,9 @@ The hub reported that it cannot find the repo. Check the name, or set
 ### could not reach Hugging Face for REPO: REASON
 
 The connection to the hub failed while the launcher listed, downloaded or
-checked the file. Check the network, or add `--offline` to use files already in
-the cache.
+checked the file, or the reply did not come from the hub, for example because of
+a proxy or a wrong `HF_ENDPOINT`. Check the network, or add `--offline` to use
+files already in the cache.
 
 ### the repo has no Q4_K_M, Q4_K_S or Q6_K file, the quants mojo-dllm can load
 
@@ -220,10 +221,7 @@ repo do not cover. Check the repo name and `HF_TOKEN`, or try again later.
 The operating system returned an error while the launcher talked to the hub or
 stored the file. DIR is the model cache. Free space or fix the permissions
 there, or set `HF_HOME` to a writable directory. `HF_HUB_CACHE`, when set,
-names the cache instead of `HF_HOME`. The same message appears when the request
-for the file fails after the repo listing worked, for example on a timeout or a
-server error. REASON then starts with `An error happened while trying to locate
-the file on the Hub`, so check the network.
+names the cache instead of `HF_HOME`.
 
 ### cannot record the check of NAME in PATH: REASON
 

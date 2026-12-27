@@ -140,7 +140,17 @@ class _hub_errors:
         if exc is None:
             return False
         import httpx2
-        from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, RepositoryNotFoundError
+        from huggingface_hub.errors import (
+            GatedRepoError,
+            HfHubHTTPError,
+            LocalEntryNotFoundError,
+            RepositoryNotFoundError,
+        )
+
+        # LocalEntryNotFoundError means the request for a file failed and the cache has no copy of it.
+        # It is a FileNotFoundError, but the disk is not at fault: its cause says what happened.
+        no_copy = isinstance(exc, LocalEntryNotFoundError)
+        error = exc.__cause__ if no_copy and exc.__cause__ else exc
 
         if isinstance(exc, GatedRepoError):
             raise LauncherError(
@@ -153,16 +163,16 @@ class _hub_errors:
                 "Check the name, or set HF_TOKEN for a private repo."
             ) from exc
         # httpx2 is the hub's HTTP client. HfHubHTTPError is one of its HTTPError subclasses and
-        # also an OSError, so the status errors come first; a bare OSError is a local failure.
-        if isinstance(exc, HfHubHTTPError) or isinstance(exc, httpx2.HTTPStatusError):
-            status = exc.response.status_code
+        # also an OSError, so the status errors come before the OSError branch, which is for the disk.
+        if isinstance(error, HfHubHTTPError) or isinstance(error, httpx2.HTTPStatusError):
+            status = error.response.status_code
             raise LauncherError(
-                f"Hugging Face answered HTTP {status} for {self.repo}: {exc}\n"
+                f"Hugging Face answered HTTP {status} for {self.repo}: {error}\n"
                 "Check the repo name and HF_TOKEN, or try again later."
             ) from exc
-        if isinstance(exc, httpx2.HTTPError):
+        if no_copy or isinstance(error, httpx2.HTTPError):
             raise LauncherError(
-                f"could not reach Hugging Face for {self.repo}: {exc}\n"
+                f"could not reach Hugging Face for {self.repo}: {error}\n"
                 "Check the network, or add --offline to use files already in the cache."
             ) from exc
         if isinstance(exc, OSError):
