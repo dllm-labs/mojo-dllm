@@ -15,6 +15,12 @@ release too and prints one warning line. Put the entry for a removal under
 - `bench/parity.py` drops `llada_bound`, which had no caller outside its tests, and a comment marks the legacy sidecar
   path of `dg_compare` as used by tests only (issue #295).
 
+### Fixed
+
+- When the request for a model file fails and the cache has no copy, `pull`, `run` and `setup` no longer print
+  `cannot write to` the cache. A timeout, a refused connection or a reply that did not come from the hub now says
+  `could not reach Hugging Face`, and an HTTP error such as 503 says `Hugging Face answered HTTP 503`.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added
