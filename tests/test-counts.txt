@@ -1,4 +1,5 @@
 test_args 32
+test_chat 4
 test_cli 123
 test_dg_cache 10
 test_dg_forward 17

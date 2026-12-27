@@ -91,8 +91,11 @@ def test_boolean_flags_match_the_binary() -> None:
 
 def test_value_flags_match_the_binary() -> None:
     src = (ROOT / "src/main.mojo").read_text()
-    spec = src.split("def command_spec(", 1)[1].split('if command == "run":', 1)[1]
-    in_binary = set(re.findall(r'"([^"]+)"', spec.split("[", 1)[1].split("]", 1)[0]))
+    spec = src.split("def command_spec(", 1)[1].split('if command == "tokenize":', 1)[0]
+    shared, rest = spec.split('if command == "chat":', 1)
+    run_only = rest.split("return CommandSpec(", 1)[1]
+    in_binary = set(re.findall(r'"([^"]+)"', shared.split("var values =", 1)[1]))
+    in_binary.update(re.findall(r'values\.append\("([^"]+)"\)', run_only))
     assert {f.removeprefix("--") for f in VALUE_FLAGS} == in_binary
 
 
