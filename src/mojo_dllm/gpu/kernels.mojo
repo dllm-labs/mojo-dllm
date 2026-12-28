@@ -1680,12 +1680,9 @@ def _pick_q6_bn(n_tokens: Int, n_rows: Int, sm_count: Int) -> Int:
 def _pick_q4_bn(n_tokens: Int, n_rows: Int, sm_count: Int) -> Int:
     """Use the narrowest Q4_K tile that does not add a block wave.
 
-    Estimate one resident block per SM. The rule is a scheduling heuristic;
-    occupancy was not measured. Fewer token tiles alone can waste
-    lanes on a wide GPU: at
-    148 tokens and 4096 weight rows, both BN=80 (64 blocks) and BN=64
-    (96 blocks) fit in one wave on a GPU with at least 96 SMs. The narrower tile
-    does less work.
+    Estimate one resident block per SM. At 148 tokens and 4096 weight rows,
+    BN=80 (64 blocks) and BN=40 (128 blocks) both fit in one wave on a
+    156-SM device. The narrower tile does less work per block.
     Zero SMs preserves the existing policy for unmeasured device families.
     """
     var best = _pick_bn(n_tokens)
@@ -1693,7 +1690,7 @@ def _pick_q4_bn(n_tokens: Int, n_rows: Int, sm_count: Int) -> Int:
         return best
     var row_tiles = _cdiv(n_rows, BM4)
     var waves = _cdiv(row_tiles * _cdiv(n_tokens, best), sm_count)
-    for bn in [32, 64, 80]:
+    for bn in [32, 40, 56, 64, 80]:
         if _cdiv(row_tiles * _cdiv(n_tokens, bn), sm_count) <= waves:
             return bn
     return best
@@ -1717,6 +1714,12 @@ def gemm_gpu(
     var bn = _pick_bn(n_tokens)
     if ggml_type == GGML_Q4_K:
         bn = _pick_q4_bn(n_tokens, N, qa.sm_count)
+        if bn == 40:
+            _launch[40](ctx, GGML_Q4_K, w, N, K, qa, n_tokens, dst, ldo)
+            return
+        if bn == 56:
+            _launch[56](ctx, GGML_Q4_K, w, N, K, qa, n_tokens, dst, ldo)
+            return
     elif ggml_type == GGML_Q6_K:
         # Reuse the architecture-qualified SM count cached with the buffer.
         if qa.sm_count > 0 and n_tokens <= 32 and N >= 65536:

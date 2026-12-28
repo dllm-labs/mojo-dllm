@@ -1,0 +1,137 @@
+{
+  "base_commit": "7676d1625c94e28e6c6a3807839a356bfbd9802e",
+  "candidate_kernels_git_blob": "68793ea77e9412f0653fe48942e85b31e272ef6c",
+  "gpu": "NVIDIA RTX 6000D, 156 SMs, driver 595.104.02",
+  "compiler": "Mojo 1.1.0 (8189361e), ptxas 13.0.88",
+  "method": "Each pair is [main, candidate] in ms, regardless of execution order. Percent saved is the median of 100*(1-candidate/main) across pairs. Order AB, BA, AB. Both arms in each pair ran on the same idle card.",
+  "resources": {
+    "threads_per_block": 256,
+    "smem_bytes_by_BN": {"40": 33920, "56": 39296},
+    "regs_per_thread_by_BN": {"sm_120a": {"40": 186, "56": 214}, "sm_86": {"40": 176, "56": 212}},
+    "spill_store_load_bytes": [0, 0],
+    "stack_frame_bytes": 0,
+    "blocks_per_sm": 1,
+    "method": "ptxas -v per tile. Driver residency query on Blackwell and GA10x resource bound on sm_86. The five cubins for each architecture match the prior dispatch build byte for byte."
+  },
+  "sweep_protocol": "bench/bench_gpu_gemm.mojo with LLaDA-8B-Instruct.Q4_K_M, 0.5 s warmup per shape, 30 repetitions. Uses the model tensor metadata and synthetic weights. Q4_K projection counts are 112 (4096x4096), 62 (12288x4096), 16 (4096x12288), plus 2 (12288x4096 at 32 tokens).",
+  "sweep": [
+    {
+      "tokens": 32,
+      "bn_by_rows_4096_12288": [[32, 32], [32, 32]],
+      "q4k": {"ms_pairs": [[8.25912, 7.76846], [7.8161, 7.74771], [8.0185, 7.93966]], "paired_pct_saved": 0.98},
+      "all_gemm": {"ms_pairs": [[10.16995, 9.59807], [9.6331, 9.60739], [9.85077, 9.80451]], "paired_pct_saved": 0.47}
+    },
+    {
+      "tokens": 40,
+      "bn_by_rows_4096_12288": [[32, 64], [32, 40]],
+      "q4k": {"ms_pairs": [[9.28938, 8.53768], [9.026, 8.1361], [8.72368, 8.40579]], "paired_pct_saved": 8.09},
+      "all_gemm": {"ms_pairs": [[11.84307, 11.12645], [11.65649, 10.67518], [11.23429, 10.94892]], "paired_pct_saved": 6.05}
+    },
+    {
+      "tokens": 56,
+      "bn_by_rows_4096_12288": [[32, 64], [32, 56]],
+      "q4k": {"ms_pairs": [[9.13826, 9.19134], [9.22408, 8.90566], [9.17454, 8.86099]], "paired_pct_saved": 3.42},
+      "all_gemm": {"ms_pairs": [[11.7655, 11.83718], [11.76754, 11.49726], [11.7246, 11.36602]], "paired_pct_saved": 2.3}
+    },
+    {
+      "tokens": 96,
+      "bn_by_rows_4096_12288": [[32, 32], [32, 32]],
+      "q4k": {"ms_pairs": [[10.21124, 9.61706], [9.77322, 9.37524], [9.74741, 9.87]], "paired_pct_saved": 4.07},
+      "all_gemm": {"ms_pairs": [[13.44163, 12.93428], [12.97558, 12.43287], [12.93457, 13.01547]], "paired_pct_saved": 3.77}
+    },
+    {
+      "tokens": 148,
+      "bn_by_rows_4096_12288": [[64, 64], [40, 56]],
+      "q4k": {"ms_pairs": [[14.76444, 12.51062], [14.81746, 12.46426], [15.1626, 12.57815]], "paired_pct_saved": 15.88},
+      "all_gemm": {"ms_pairs": [[19.36321, 17.16354], [19.38102, 17.14353], [19.85754, 17.2321]], "paired_pct_saved": 11.54}
+    },
+    {
+      "tokens": 200,
+      "bn_by_rows_4096_12288": [[64, 80], [56, 80]],
+      "q4k": {"ms_pairs": [[16.33264, 15.06571], [15.79397, 15.19839], [15.91506, 15.23346]], "paired_pct_saved": 4.28},
+      "all_gemm": {"ms_pairs": [[22.04514, 20.62384], [21.48776, 20.84258], [21.14333, 20.86079]], "paired_pct_saved": 3.0}
+    },
+    {
+      "tokens": 276,
+      "bn_by_rows_4096_12288": [[80, 80], [80, 80]],
+      "q4k": {"ms_pairs": [[20.61612, 20.78701], [20.61201, 20.54383], [20.39907, 20.57792]], "paired_pct_saved": -0.83},
+      "all_gemm": {"ms_pairs": [[26.63157, 26.91011], [26.68591, 26.49516], [26.32696, 26.65656]], "paired_pct_saved": -1.05}
+    },
+    {
+      "tokens": 320,
+      "bn_by_rows_4096_12288": [[80, 80], [80, 80]],
+      "q4k": {"ms_pairs": [[21.03012, 20.78142], [20.79724, 20.7644], [20.74603, 21.35122]], "paired_pct_saved": 0.16},
+      "all_gemm": {"ms_pairs": [[28.04269, 27.65247], [27.81376, 27.59789], [27.42832, 28.15575]], "paired_pct_saved": 0.78}
+    }
+  ],
+  "forward_protocol": "scripts/gpu_profile.py adapted for Nsight Systems 2025.3.2; untraced uses the same inference CLI. First benchmark prompt, 128 generated tokens, 32 full forwards, early stopping disabled.",
+  "forward": {
+    "llada": {
+      "canvas": 148,
+      "traced_q4k_ms_per_forward": {"ms_pairs": [[13.234, 11.079], [13.232, 11.081], [13.236, 11.083]], "paired_pct_saved": 16.27},
+      "traced_other_gpu_ms_per_forward": {"ms_pairs": [[7.929, 7.943], [7.928, 7.946], [7.93, 7.947]], "paired_pct_saved": -0.21},
+      "traced_ms_per_step": {"ms_pairs": [[27.83663, 25.94124], [25.82384, 23.74471], [27.0354, 25.95341]], "paired_pct_saved": 6.81},
+      "untraced_ms_per_step": {"ms_pairs": [[50.49512, 24.37124], [28.14451, 24.91209], [27.29513, 24.99168]], "paired_pct_saved": 11.49}
+    },
+    "dream": {
+      "canvas": 155,
+      "traced_q4k_ms_per_forward": {"ms_pairs": [[10.12, 10.115], [10.122, 10.116], [10.12, 10.095]], "paired_pct_saved": 0.06},
+      "traced_other_gpu_ms_per_forward": {"ms_pairs": [[7.058, 7.057], [7.057, 7.057], [7.058, 7.051]], "paired_pct_saved": 0.01},
+      "traced_ms_per_step": {"ms_pairs": [[36.83042, 36.95415], [38.47063, 36.97536], [36.77488, 35.33637]], "paired_pct_saved": 3.89},
+      "untraced_ms_per_step": {"ms_pairs": [[40.97054, 36.53439], [34.76847, 38.20244], [36.26827, 41.27201]], "paired_pct_saved": -9.88},
+      "affinity_repeat": {
+        "method": "Untraced repeat on the same GPU. Pin both arms to the same 12 local physical cores, pass --threads 12, discard one predeclared warmup pair, then alternate AB/BA for six pairs.",
+        "ms_per_step": {
+          "ms_pairs": [[44.20334, 41.29886], [50.70976, 44.34261], [43.83418, 42.72259], [47.17561, 41.47561], [46.39305, 45.11843], [47.11462, 44.72496]],
+          "paired_pct_saved": 5.82
+        },
+        "forward_ms": {
+          "ms_pairs": [[26.95775, 25.46079], [28.9297, 27.61991], [26.80374, 27.3051], [24.75837, 26.30333], [29.05652, 28.22938], [30.79462, 28.57059]],
+          "paired_pct_saved": 3.69
+        }
+      },
+      "q4k_launches_per_32_steps": {
+        "widths": [32, 40, 56, 64, 80],
+        "main": [3598, 0, 0, 42, 1736],
+        "candidate": [3598, 4, 24, 14, 1736],
+        "method": "Nsight Systems kernel activities grouped by static shared bytes. All three traces agree. The full-canvas projections keep their tile. Only the last layer's variable output-row subset moves 28 launches from BN64 to BN40/56, with the same grid dimensions."
+      }
+    }
+  },
+  "logits": {
+    "llada": {
+      "model": "LLaDA-8B-Instruct.Q4_K_M.gguf",
+      "rows": 84,
+      "max_abs_diff": 0.0,
+      "median_cosine": 1.0,
+      "min_cosine": 1.0,
+      "argmax_agree": 84,
+      "base_binary_sha256": "9860abc2779cbc5636760ebb01d8e8b04627e975b58db91c9749be97ed491754",
+      "candidate_binary_sha256": "454e5f1f6b1c780dfa37ff8cb7502962ca12cce6266e7c194f88ed50f7c8d508",
+      "check_gpu_dispatch": {
+        "masked": [64, 128, 256, 512],
+        "prompts_per_length": 2,
+        "finite_float32_values_byte_equal": 266080256,
+        "equal_32_step_token_sequences": 3
+      }
+    },
+    "dream": {
+      "model": "Dream-v0-Instruct-7B.Q4_K_M.gguf",
+      "rows": 91,
+      "max_abs_diff": 0.0,
+      "median_cosine": 1.0,
+      "min_cosine": 1.0,
+      "argmax_agree": 91,
+      "base_binary_sha256": "9860abc2779cbc5636760ebb01d8e8b04627e975b58db91c9749be97ed491754",
+      "candidate_binary_sha256": "454e5f1f6b1c780dfa37ff8cb7502962ca12cce6266e7c194f88ed50f7c8d508",
+      "check_gpu_dispatch": {
+        "masked": [64, 128, 256, 512],
+        "prompts_per_length": 2,
+        "finite_float32_values_byte_equal": 327849984,
+        "equal_32_step_token_sequences": 3
+      }
+    }
+  },
+  "logits_protocol": "scripts/compare_logits.py with model-specific mask token and max_abs over the same GPU arrays. First benchmark prompt plus 64 mask tokens. Base/new comparison.",
+  "interpretation": ["The Q4_K gains at 40 and 148 tokens exceed the 4.07% variation at 96 tokens, where both builds select the same tiles. The changes at 56 and 200 tokens are comparable to that control.", "At 276 and 320 tokens every timed projection uses the same tile in both builds. The sweep gives no crossover for a length cap.", "At 155 tokens both builds use BN32 for Dream's 3584 and 512 output rows, BN80 for 18944 rows, and BN32 on the 32-token tail. Q4_K device time is stable. Whole-step Dream timing changes sign across protocols on the shared host."]
+}

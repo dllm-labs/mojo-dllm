@@ -10,7 +10,7 @@ from std.testing import assert_equal, assert_raises, assert_true, TestSuite
 
 from max.gpu.host import DeviceContext, DeviceBuffer
 
-from mojo_dllm.formats.gguf import GGUFFile
+from mojo_dllm.formats.gguf import GGML_Q4_K, GGUFFile
 from mojo_dllm.gpu.kernels import (
     GpuQActs,
     rmsnorm_gpu,
@@ -501,6 +501,78 @@ def test_gemm_q4k_widest_tile() raises:
     _check_gemm("blk.0.ffn_gate.weight", 150, widest=True)
 
 
+def test_q4k_superblock_parity_and_scale_extremes() raises:
+    # Row 128 starts a partial tile. Distinct blocks, nibbles and token signs
+    # expose an incorrect stage index, including on the last odd block.
+    var ctx = DeviceContext()
+    comptime N = 129
+    for blocks in [2, 3]:
+        var k = 256 * blocks
+        var w = Bytes(N * blocks * 144)
+        var p = w.u8()
+        for r in range(N):
+            for b in range(blocks):
+                var h = p.unsafe_offset((r * blocks + b) * 144)
+                h[unsafe_offset=1] = 0x30  # f16 d = 1/8
+                h[unsafe_offset=3] = 0x34  # f16 dmin = 1/4
+                var sc = 0 if b == 2 else 63
+                var mn = 0 if b == 1 else 63
+                for i in range(4):
+                    h[unsafe_offset=4 + i] = UInt8(sc | ((sc >> 4) << 6))
+                    h[unsafe_offset=8 + i] = UInt8(mn | ((mn >> 4) << 6))
+                    h[unsafe_offset=12 + i] = UInt8(
+                        (sc & 15) | ((mn & 15) << 4)
+                    )
+                for pair in range(4):
+                    var lo = (r + 3 * b + 2 * pair) % 16
+                    var hi = (lo + 1) % 16
+                    for i in range(32):
+                        h[unsafe_offset=16 + 32 * pair + i] = UInt8(
+                            lo | (hi << 4)
+                        )
+        var dw = ctx.enqueue_create_buffer[DType.uint8](w.size)
+        ctx.enqueue_copy(dw, p)
+        for tokens in [7, 37, 150]:
+            var x = Floats(tokens * k)
+            for t in range(tokens):
+                for j in range(k // 32):
+                    var v = Float32(-127) if (t + j) % 3 else Float32(63.5)
+                    for i in range(32):
+                        x[t * k + 32 * j + i] = v
+            var dx = _up(ctx, x)
+            var qa = GpuQActs(ctx, tokens, k)
+            quantize_gpu(ctx, dev_f32(dx), tokens, k, qa)
+            var dst = ctx.enqueue_create_buffer[DType.float32](tokens * N)
+            gemm_gpu(
+                ctx, GGML_Q4_K, dev_u8(dw), N, k, qa, tokens, dev_f32(dst), N
+            )
+            var got = _down(ctx, dst, tokens * N)
+            var dst40 = ctx.enqueue_create_buffer[DType.float32](tokens * N)
+            var dst56 = ctx.enqueue_create_buffer[DType.float32](tokens * N)
+            _launch[40](
+                ctx, GGML_Q4_K, dev_u8(dw), N, k, qa, tokens, dev_f32(dst40), N
+            )
+            _launch[56](
+                ctx, GGML_Q4_K, dev_u8(dw), N, k, qa, tokens, dev_f32(dst56), N
+            )
+            var got40 = _down(ctx, dst40, tokens * N)
+            var got56 = _down(ctx, dst56, tokens * N)
+            for t in range(tokens):
+                for r in range(N):
+                    var want = Float64(0)
+                    for b in range(blocks):
+                        for j in range(8):
+                            var nibble = (r + 3 * b + j) % 16
+                            var wj = Float64(0 if b == 2 else 63 * nibble) / 8
+                            wj -= Float64(0 if b == 1 else 63) / 4
+                            want += (
+                                32 * wj * Float64(x[t * k + b * 256 + 32 * j])
+                            )
+                    assert_equal(got[t * N + r], Float32(want))
+                    assert_equal(got40[t * N + r], Float32(want))
+                    assert_equal(got56[t * N + r], Float32(want))
+
+
 def test_gemm_q6k_widest_tile() raises:
     assert_equal(_pick_bn(150), 80)
     _check_gemm("blk.1.ffn_down.weight", 150)
@@ -515,9 +587,15 @@ def test_tile_width_rule() raises:
 
 
 def test_q4_tile_width_uses_sm_waves() raises:
-    # A 156-SM device can run 96 Q4_K blocks in one wave, but not 160.
-    assert_equal(_pick_q4_bn(148, 4096, 156), 64)
-    assert_equal(_pick_q4_bn(148, 12288, 156), 64)
+    assert_equal(_pick_q4_bn(40, 12288, 70), 40)
+    assert_equal(_pick_q4_bn(56, 12288, 70), 56)
+    assert_equal(_pick_q4_bn(148, 4096, 70), 80)
+    assert_equal(_pick_q4_bn(200, 4096, 156), 56)
+    assert_equal(_pick_q4_bn(200, 4096, 170), 40)
+    assert_equal(_pick_q4_bn(276, 4096, 170), 56)
+    # The narrower tiles need 128 and 288 blocks, still one and two waves.
+    assert_equal(_pick_q4_bn(148, 4096, 156), 40)
+    assert_equal(_pick_q4_bn(148, 12288, 156), 56)
     assert_equal(_pick_q4_bn(148, 1024, 156), 32)
     # Do not reduce tile width when it would add a wave.
     assert_equal(_pick_q4_bn(276, 4096, 156), 80)
@@ -554,7 +632,13 @@ def test_q4_tile_widths_preserve_outputs() raises:
         var x32 = _down(ctx, a, rows * N)
         var x64 = _down(ctx, b, rows * N)
         var x80 = _down(ctx, c, rows * N)
+        _launch[40](ctx, GGML_Q4_K, dev_u8(dw), N, K, qa, rows, dev_f32(b), N)
+        _launch[56](ctx, GGML_Q4_K, dev_u8(dw), N, K, qa, rows, dev_f32(c), N)
+        var x40 = _down(ctx, b, rows * N)
+        var x56 = _down(ctx, c, rows * N)
         for i in range(rows * N):
+            assert_equal(x32[i], x40[i], "32 vs 40: " + String(i))
+            assert_equal(x32[i], x56[i], "32 vs 56: " + String(i))
             assert_equal(x32[i], x64[i], "32 vs 64: " + String(i))
             assert_equal(x32[i], x80[i], "32 vs 80: " + String(i))
 
