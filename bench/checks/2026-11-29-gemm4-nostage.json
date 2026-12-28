@@ -1,0 +1,828 @@
+{
+  "date": "2026-11-29",
+  "issue": 19,
+  "base": "5640eaa7eef0cf0d54ee2d9053489f5ae8a00cd2",
+  "base_ref": "refs/pull/50/head (perf-gemm4)",
+  "mojo": "1.1.0 (8189361e)",
+  "max_core": "26.6.0",
+  "driver": "620.70.06",
+  "gpu": "NVIDIA RTX 6000D",
+  "target": "sm_120",
+  "model": "LLaDA-8B-Instruct.Q4_K_M.gguf",
+  "tokens": 148,
+  "reps_per_shape": 30,
+  "benchmark": "bench/bench_gpu_gemm.mojo",
+  "protocol": "Each comparison ran A,B,A,B,A,B in one session on one GPU, with the harness's 0.5 s warmup per shape in each process. The GGUF supplied the shape and quantization mix. The harness generated the values, synchronized each call and weighted per-shape median times by forward-pass call count. Before each process nvidia-smi reported 0 MiB and 0% GPU utilization. The configured power limit was 600 W.",
+  "controls": {
+    "staging_only": {
+      "patch": "2026-11-29-gemm4-controls/staging-only.patch",
+      "change": "Stage weights, packed activations and scales once. Keep both loop barriers, MMA and the floating-point epilogue."
+    },
+    "historical_cost_split": {
+      "patch": "2026-11-29-gemm4-controls/nostage-intacc.patch",
+      "change": "Reconstruct the nostage definition in 2026-10-13-gemm-cost-split.json on perf-gemm4: stage just the first super-block, accumulate MMA outputs as int32, omit scales and convert final accumulators to float32 on output. Its delta includes epilogue removal."
+    }
+  },
+  "reproduction": [
+    "Check out the base commit for A and for each B. Apply the indicated patch to B only with git apply.",
+    "Build each tree with mojo build -Werror --target-accelerator sm_120 -I src bench/bench_gpu_gemm.mojo -o bench_gemm using the pinned toolchain.",
+    "Alternate the baseline and each corresponding variant three times: ./bench_gemm MODEL.gguf 148 30.",
+    "See 2026-11-29-gemm4-controls/README.md for the matched factorial, Blackwell dispatch and square-shape controls."
+  ],
+  "shape_counts": {
+    "Q4_K 12288x4096 @148": 62,
+    "Q4_K 12288x4096 @32": 2,
+    "Q4_K 4096x12288 @148": 16,
+    "Q4_K 4096x4096 @148": 112,
+    "Q6_K 126464x4096 @32": 1,
+    "Q6_K 4096x12288 @148": 15,
+    "Q6_K 4096x12288 @32": 1,
+    "Q6_K 4096x4096 @148": 16
+  },
+  "comparisons": {
+    "staging_only": {
+      "rounds": [
+        {
+          "baseline": {
+            "per_shape_median_ms": {
+              "Q4_K 4096x4096 @148": 0.059723,
+              "Q6_K 4096x4096 @148": 0.094605,
+              "Q4_K 12288x4096 @148": 0.116585,
+              "Q6_K 4096x12288 @148": 0.267662,
+              "Q4_K 4096x12288 @148": 0.160877,
+              "Q4_K 12288x4096 @32": 0.034051,
+              "Q6_K 4096x12288 @32": 0.160537,
+              "Q6_K 126464x4096 @32": 0.557605
+            },
+            "gemm_ms_per_forward": 22.806132,
+            "q4k_ms_per_forward": 16.55938
+          },
+          "variant": {
+            "per_shape_median_ms": {
+              "Q4_K 4096x4096 @148": 0.061222,
+              "Q6_K 4096x4096 @148": 0.094675,
+              "Q4_K 12288x4096 @148": 0.102344,
+              "Q6_K 4096x12288 @148": 0.267853,
+              "Q4_K 4096x12288 @148": 0.163197,
+              "Q4_K 12288x4096 @32": 0.027661,
+              "Q6_K 4096x12288 @32": 0.160527,
+              "Q6_K 126464x4096 @32": 0.556105
+            },
+            "gemm_ms_per_forward": 22.117893,
+            "q4k_ms_per_forward": 15.868666
+          },
+          "gemm_delta_ms": 0.688239,
+          "q4k_delta_ms": 0.690714
+        },
+        {
+          "baseline": {
+            "per_shape_median_ms": {
+              "Q4_K 4096x4096 @148": 0.059983,
+              "Q6_K 4096x4096 @148": 0.092585,
+              "Q4_K 12288x4096 @148": 0.110325,
+              "Q6_K 4096x12288 @148": 0.261442,
+              "Q4_K 4096x12288 @148": 0.162828,
+              "Q4_K 12288x4096 @32": 0.033541,
+              "Q6_K 4096x12288 @32": 0.160507,
+              "Q6_K 126464x4096 @32": 0.556036
+            },
+            "gemm_ms_per_forward": 22.350109,
+            "q4k_ms_per_forward": 16.230576
+          },
+          "variant": {
+            "per_shape_median_ms": {
+              "Q4_K 4096x4096 @148": 0.061123,
+              "Q6_K 4096x4096 @148": 0.092644,
+              "Q4_K 12288x4096 @148": 0.097574,
+              "Q6_K 4096x12288 @148": 0.261422,
+              "Q4_K 4096x12288 @148": 0.158937,
+              "Q4_K 12288x4096 @32": 0.027861,
+              "Q6_K 4096x12288 @32": 0.160467,
+              "Q6_K 126464x4096 @32": 0.557015
+            },
+            "gemm_ms_per_forward": 21.615194,
+            "q4k_ms_per_forward": 15.494078
+          },
+          "gemm_delta_ms": 0.734915,
+          "q4k_delta_ms": 0.736498
+        },
+        {
+          "baseline": {
+            "per_shape_median_ms": {
+              "Q4_K 4096x4096 @148": 0.057643,
+              "Q6_K 4096x4096 @148": 0.092564,
+              "Q4_K 12288x4096 @148": 0.110215,
+              "Q6_K 4096x12288 @148": 0.261682,
+              "Q4_K 4096x12288 @148": 0.158877,
+              "Q4_K 12288x4096 @32": 0.032542,
+              "Q6_K 4096x12288 @32": 0.160687,
+              "Q6_K 126464x4096 @32": 0.555935
+            },
+            "gemm_ms_per_forward": 22.019338,
+            "q4k_ms_per_forward": 15.896462
+          },
+          "variant": {
+            "per_shape_median_ms": {
+              "Q4_K 4096x4096 @148": 0.059623,
+              "Q6_K 4096x4096 @148": 0.092364,
+              "Q4_K 12288x4096 @148": 0.096895,
+              "Q6_K 4096x12288 @148": 0.258902,
+              "Q4_K 4096x12288 @148": 0.159217,
+              "Q4_K 12288x4096 @32": 0.027541,
+              "Q6_K 4096x12288 @32": 0.160567,
+              "Q6_K 126464x4096 @32": 0.555394
+            },
+            "gemm_ms_per_forward": 21.365135,
+            "q4k_ms_per_forward": 15.28782
+          },
+          "gemm_delta_ms": 0.654203,
+          "q4k_delta_ms": 0.608642
+        }
+      ],
+      "median_paired_gemm_delta_ms": 0.688239,
+      "median_paired_q4k_delta_ms": 0.690714,
+      "relative": {
+        "gemm": {
+          "median_baseline_ms": 22.3501,
+          "paired_median_saving_divided_by_median_baseline_pct": 3.0794,
+          "median_of_within_round_saving_pct": 3.0178
+        },
+        "q4k": {
+          "median_baseline_ms": 16.2306,
+          "paired_median_saving_divided_by_median_baseline_pct": 4.2556,
+          "median_of_within_round_saving_pct": 4.1711
+        }
+      }
+    },
+    "historical_cost_split": {
+      "rounds": [
+        {
+          "baseline": {
+            "per_shape_median_ms": {
+              "Q4_K 4096x4096 @148": 0.059983,
+              "Q6_K 4096x4096 @148": 0.094194,
+              "Q4_K 12288x4096 @148": 0.110954,
+              "Q6_K 4096x12288 @148": 0.267601,
+              "Q4_K 4096x12288 @148": 0.160766,
+              "Q4_K 12288x4096 @32": 0.032862,
+              "Q6_K 4096x12288 @32": 0.160516,
+              "Q6_K 126464x4096 @32": 0.555572
+            },
+            "gemm_ms_per_forward": 22.472431,
+            "q4k_ms_per_forward": 16.235224
+          },
+          "variant": {
+            "per_shape_median_ms": {
+              "Q4_K 4096x4096 @148": 0.031711,
+              "Q6_K 4096x4096 @148": 0.094854,
+              "Q4_K 12288x4096 @148": 0.054723,
+              "Q6_K 4096x12288 @148": 0.26142,
+              "Q4_K 4096x12288 @148": 0.115575,
+              "Q4_K 12288x4096 @32": 0.018851,
+              "Q6_K 4096x12288 @32": 0.160526,
+              "Q6_K 126464x4096 @32": 0.556302
+            },
+            "gemm_ms_per_forward": 14.987152,
+            "q4k_ms_per_forward": 8.83136
+          },
+          "gemm_delta_ms": 7.485279,
+          "q4k_delta_ms": 7.403864
+        },
+        {
+          "baseline": {
+            "per_shape_median_ms": {
+              "Q4_K 4096x4096 @148": 0.059992,
+              "Q6_K 4096x4096 @148": 0.092034,
+              "Q4_K 12288x4096 @148": 0.110194,
+              "Q6_K 4096x12288 @148": 0.26083,
+              "Q4_K 4096x12288 @148": 0.155706,
+              "Q4_K 12288x4096 @32": 0.033192,
+              "Q6_K 4096x12288 @32": 0.160826,
+              "Q6_K 126464x4096 @32": 0.556712
+            },
+            "gemm_ms_per_forward": 22.211344,
+            "q4k_ms_per_forward": 16.108812
+          },
+          "variant": {
+            "per_shape_median_ms": {
+              "Q4_K 4096x4096 @148": 0.031281,
+              "Q6_K 4096x4096 @148": 0.092434,
+              "Q4_K 12288x4096 @148": 0.053252,
+              "Q6_K 4096x12288 @148": 0.261571,
+              "Q4_K 4096x12288 @148": 0.101134,
+              "Q4_K 12288x4096 @32": 0.018591,
+              "Q6_K 4096x12288 @32": 0.160246,
+              "Q6_K 126464x4096 @32": 0.556722
+            },
+            "gemm_ms_per_forward": 14.579899,
+            "q4k_ms_per_forward": 8.460422
+          },
+          "gemm_delta_ms": 7.631445,
+          "q4k_delta_ms": 7.64839
+        },
+        {
+          "baseline": {
+            "per_shape_median_ms": {
+              "Q4_K 4096x4096 @148": 0.057672,
+              "Q6_K 4096x4096 @148": 0.092453,
+              "Q4_K 12288x4096 @148": 0.110204,
+              "Q6_K 4096x12288 @148": 0.25915,
+              "Q4_K 4096x12288 @148": 0.158897,
+              "Q4_K 12288x4096 @32": 0.032592,
+              "Q6_K 4096x12288 @32": 0.160497,
+              "Q6_K 126464x4096 @32": 0.556091
+            },
+            "gemm_ms_per_forward": 21.982534,
+            "q4k_ms_per_forward": 15.899448
+          },
+          "variant": {
+            "per_shape_median_ms": {
+              "Q4_K 4096x4096 @148": 0.031531,
+              "Q6_K 4096x4096 @148": 0.091573,
+              "Q4_K 12288x4096 @148": 0.052772,
+              "Q6_K 4096x12288 @148": 0.25903,
+              "Q4_K 4096x12288 @148": 0.162616,
+              "Q4_K 12288x4096 @32": 0.018381,
+              "Q6_K 4096x12288 @32": 0.160406,
+              "Q6_K 126464x4096 @32": 0.555581
+            },
+            "gemm_ms_per_forward": 15.508559,
+            "q4k_ms_per_forward": 9.441954
+          },
+          "gemm_delta_ms": 6.473975,
+          "q4k_delta_ms": 6.457494
+        }
+      ],
+      "median_paired_gemm_delta_ms": 7.485279,
+      "median_paired_q4k_delta_ms": 7.403864,
+      "relative": {
+        "gemm": {
+          "median_baseline_ms": 22.2113,
+          "paired_median_saving_divided_by_median_baseline_pct": 33.7003,
+          "median_of_within_round_saving_pct": 33.3087
+        },
+        "q4k": {
+          "median_baseline_ms": 16.1088,
+          "paired_median_saving_divided_by_median_baseline_pct": 45.9616,
+          "median_of_within_round_saving_pct": 45.6037
+        }
+      }
+    }
+  },
+  "resources": {
+    "tool": "Mojo build --emit asm for each target, then ptxas 12.9.86 -v with -arch=sm_86 or -arch=sm_120a matching the emitted .target; baseline Q4_K kernel only.",
+    "block_threads": 256,
+    "ptxas": [
+      {
+        "bn": 32,
+        "sm86_registers": 164,
+        "sm120a_registers": 168,
+        "shared_bytes": 31232
+      },
+      {
+        "bn": 64,
+        "sm86_registers": 218,
+        "sm120a_registers": 222,
+        "shared_bytes": 41984
+      },
+      {
+        "bn": 80,
+        "sm86_registers": 242,
+        "sm120a_registers": 246,
+        "shared_bytes": 47360
+      }
+    ],
+    "driver_query": {
+      "method": "Load the three sm_120 PTX modules with cuModuleLoadData. Query cuFuncGetAttribute and cuOccupancyMaxActiveBlocksPerMultiprocessor at 256 threads and zero dynamic bytes.",
+      "registers_per_sm": 65536,
+      "shared_bytes_per_sm": 102400,
+      "shared_bytes_per_block_optin": 101376,
+      "max_threads_per_sm": 1536,
+      "kernels": [
+        {
+          "shared_bytes": 41984,
+          "registers_per_thread": 222,
+          "max_active_blocks_per_sm_256_threads": 1
+        },
+        {
+          "shared_bytes": 47360,
+          "registers_per_thread": 246,
+          "max_active_blocks_per_sm_256_threads": 1
+        },
+        {
+          "shared_bytes": 31232,
+          "registers_per_thread": 168,
+          "max_active_blocks_per_sm_256_threads": 1
+        }
+      ]
+    },
+    "bn80_reading": "On RTX 6000D the register allocation already limits BN=80 to one block per SM. Even 246 - 46 = 200 registers/thread permits at most one such block with 65536 registers per SM. A double tile (94720 bytes) fits the 101376-byte opt-in block limit. The actual register allocation of a port was not measured."
+  },
+  "decision": {
+    "step": 2,
+    "outcome": "The RTX 3050 decision is open. The issue's 8 ms criterion belongs to the 30 W sm_86 development card. Its reference denominator of about 141 ms was median total GPU kernel time, whereas the benchmark below weights GEMM shapes only.",
+    "reference_fraction_pct": 5.6738,
+    "old_baseline": "On RTX 6000D the staging-only probe on perf-gemm4 saved 0.69 ms. The historical intacc+nostage probe also removes the float epilogue and trades live registers and spills. Their difference is a conditional contrast between two benchmark variants, not an isolated production speedup.",
+    "historical_record": "The 2026-10-13 cost split explicitly compared intacc and nostage on a pre-v3 kernel. This experiment separates the two factors on perf-gemm4; it does not reattribute the old hardware measurement.",
+    "main": "Main's Blackwell dispatch uses BN=64 at 148 tokens and BN=32 at 32 tokens in this workload. Staging only the first tile reduces registers/thread from 222 to 101 and 168 to 80 respectively. The CUDA driver's residency limit rises from 1 to 2 and 1 to 3 blocks/SM. The 2.58 ms (18.88% of Q4_K) saving is a joint upper bound for removing later transfers and freeing prefetch registers. Testing whether cp.async can retain the transfers while allowing two resident blocks/SM on main is a separate experiment. The 30 W sm_86 gate remains open."
+  },
+  "ablation": {
+    "baseline_main": "7676d1625c94e28e6c6a3807839a356bfbd9802e",
+    "method": "A = shipped kernel; B = first tile/float; C = every tile/int32; D = first tile/int32. C and D retain staging of headers and activation scales in the source. A/B/D/C, B/C/A/D, C/D/B/A, D/A/C/B counterbalance position and carry-over. Each cell is a separate process. Each delta is the median of within-round differences. Percentages use each round's left-hand cell as denominator. Interaction is A-B-C+D.",
+    "raw": "2026-11-29-gemm4-controls/samples.jsonl",
+    "matched": {
+      "gemm": {
+        "ms": {
+          "A": 22.0294,
+          "B": 21.4927,
+          "C": 18.7287,
+          "D": 15.1269
+        },
+        "delta": {
+          "A-B": {
+            "ms": 0.6525,
+            "percent_of_left": 2.9167,
+            "pairs": [
+              0.6824,
+              0.4214,
+              0.6225,
+              0.6827
+            ]
+          },
+          "A-C": {
+            "ms": 3.4112,
+            "percent_of_left": 15.5162,
+            "pairs": [
+              3.7074,
+              3.2085,
+              3.3634,
+              3.459
+            ]
+          },
+          "A-D": {
+            "ms": 7.0432,
+            "percent_of_left": 31.5223,
+            "pairs": [
+              6.5881,
+              7.6808,
+              6.2176,
+              7.4983
+            ]
+          },
+          "B-D": {
+            "ms": 6.3607,
+            "percent_of_left": 29.3684,
+            "pairs": [
+              5.9057,
+              7.2594,
+              5.5951,
+              6.8157
+            ]
+          },
+          "C-D": {
+            "ms": 3.46,
+            "percent_of_left": 18.5629,
+            "pairs": [
+              2.8806,
+              4.4723,
+              2.8541,
+              4.0393
+            ]
+          },
+          "interaction_ms": -2.7941
+        }
+      },
+      "q4k": {
+        "ms": {
+          "A": 15.9549,
+          "B": 15.3963,
+          "C": 12.6384,
+          "D": 9.05
+        },
+        "delta": {
+          "A-B": {
+            "ms": 0.6366,
+            "percent_of_left": 3.9341,
+            "pairs": [
+              0.6475,
+              0.453,
+              0.6258,
+              0.6833
+            ]
+          },
+          "A-C": {
+            "ms": 3.4082,
+            "percent_of_left": 21.4094,
+            "pairs": [
+              3.5739,
+              3.2377,
+              3.3568,
+              3.4596
+            ]
+          },
+          "A-D": {
+            "ms": 7.0353,
+            "percent_of_left": 43.485,
+            "pairs": [
+              6.5491,
+              7.6797,
+              6.2116,
+              7.5214
+            ]
+          },
+          "B-D": {
+            "ms": 6.3699,
+            "percent_of_left": 41.0697,
+            "pairs": [
+              5.9017,
+              7.2267,
+              5.5858,
+              6.8381
+            ]
+          },
+          "C-D": {
+            "ms": 3.5186,
+            "percent_of_left": 27.8168,
+            "pairs": [
+              2.9753,
+              4.4419,
+              2.8548,
+              4.0619
+            ]
+          },
+          "interaction_ms": -2.8532
+        }
+      }
+    },
+    "guarded": {
+      "gemm": {
+        "ms": {
+          "A": 22.0545,
+          "B": 21.5046,
+          "C": 22.6738,
+          "D": 14.7726
+        },
+        "delta": {
+          "A-B": {
+            "ms": 0.6036,
+            "percent_of_left": 2.7202,
+            "pairs": [
+              0.6535,
+              0.4737,
+              0.5536,
+              0.6583
+            ]
+          },
+          "A-C": {
+            "ms": -0.6363,
+            "percent_of_left": -2.8606,
+            "pairs": [
+              -0.6463,
+              -0.6264,
+              -0.6849,
+              -0.429
+            ]
+          },
+          "A-D": {
+            "ms": 7.4246,
+            "percent_of_left": 33.5852,
+            "pairs": [
+              7.5895,
+              7.3525,
+              6.2934,
+              7.4966
+            ]
+          },
+          "B-D": {
+            "ms": 6.8586,
+            "percent_of_left": 31.8607,
+            "pairs": [
+              6.936,
+              6.8788,
+              5.7397,
+              6.8384
+            ]
+          },
+          "C-D": {
+            "ms": 7.9523,
+            "percent_of_left": 35.2153,
+            "pairs": [
+              8.2358,
+              7.9788,
+              6.9782,
+              7.9257
+            ]
+          },
+          "interaction_ms": -7.3863
+        }
+      },
+      "q4k": {
+        "ms": {
+          "A": 15.9784,
+          "B": 15.4093,
+          "C": 16.5767,
+          "D": 8.6221
+        },
+        "delta": {
+          "A-B": {
+            "ms": 0.6027,
+            "percent_of_left": 3.7618,
+            "pairs": [
+              0.6471,
+              0.5104,
+              0.5583,
+              0.6626
+            ]
+          },
+          "A-C": {
+            "ms": -0.633,
+            "percent_of_left": -3.971,
+            "pairs": [
+              -0.7506,
+              -0.5975,
+              -0.6685,
+              -0.4266
+            ]
+          },
+          "A-D": {
+            "ms": 7.4192,
+            "percent_of_left": 46.36,
+            "pairs": [
+              7.5615,
+              7.3436,
+              6.3154,
+              7.4948
+            ]
+          },
+          "B-D": {
+            "ms": 6.8327,
+            "percent_of_left": 44.3587,
+            "pairs": [
+              6.9144,
+              6.8332,
+              5.7571,
+              6.8322
+            ]
+          },
+          "C-D": {
+            "ms": 7.9312,
+            "percent_of_left": 48.0978,
+            "pairs": [
+              8.3121,
+              7.9411,
+              6.9839,
+              7.9214
+            ]
+          },
+          "interaction_ms": -7.3447
+        }
+      }
+    },
+    "main": {
+      "gemm": {
+        "ms": {
+          "mainA": 17.9926,
+          "mainB": 15.4338
+        },
+        "delta": {
+          "mainA-mainB": {
+            "ms": 2.5813,
+            "percent_of_left": 14.3284,
+            "pairs": [
+              2.5856,
+              2.5095,
+              2.5813
+            ]
+          }
+        }
+      },
+      "q4k": {
+        "ms": {
+          "mainA": 13.6579,
+          "mainB": 11.0937
+        },
+        "delta": {
+          "mainA-mainB": {
+            "ms": 2.5814,
+            "percent_of_left": 18.8767,
+            "pairs": [
+              2.5879,
+              2.5125,
+              2.5814
+            ]
+          }
+        }
+      }
+    },
+    "main_driver_resources": {
+      "method": "cuFuncGetAttribute(NUM_REGS) and cuOccupancyMaxActiveBlocksPerMultiprocessor on the mainA and mainB cubins, 256 threads, zero dynamic shared bytes. Block counts are residency limits.",
+      "BN64": {"registers_A_B": [222, 101], "blocks_per_sm_A_B": [1, 2]},
+      "BN32": {"registers_A_B": [168, 80], "blocks_per_sm_A_B": [1, 3]}
+    },
+    "main_median_within_pair_q4k_saving_pct": {
+      "Q4_K 4096x4096 @148": 17.7018,
+      "Q4_K 12288x4096 @148": 19.4091,
+      "Q4_K 4096x12288 @148": 20.2822,
+      "Q4_K 12288x4096 @32": 16.0198
+    },
+    "interpretation": "On perf-gemm4 the integer epilogue control saved 3.41 ms (21.41% of Q4_K) at normal staging and 6.37 ms (41.07% of B) with only the first tile staged. These effects interact. Forcing volatile header and scale stores in the integer controls raised BN=80 C's spills from 16/16 to 88/88 bytes and reversed the normal-staging contrast. The integer controls change numerical output. On main, B also changes the register allocation and resident-block limit on both dispatched tiles. The 18.88% combines these changes with removing later transfers. Achieved occupancy and the separate cycle costs of transfers, conversions and FMAs remain unmeasured."
+  },
+  "square": {
+    "shape": "Q4_K 4096x4096 @148",
+    "old_bn": 80,
+    "main_bn": 64,
+    "sm_count": 156,
+    "blocks_by_bn": {
+      "32": 160,
+      "64": 96,
+      "80": 64
+    },
+    "host_synchronized_us": {
+      "A": [
+        59.181,
+        59.141,
+        59.521,
+        58.761,
+        58.711,
+        59.501
+      ],
+      "B": [
+        59.841,
+        60.721,
+        60.641,
+        60.751,
+        59.941,
+        60.761
+      ],
+      "E": [
+        59.431,
+        60.201,
+        60.541,
+        60.332,
+        60.401,
+        60.532
+      ]
+    },
+    "method": "Six balanced permutations of A (baseline), B (first tile) and E (B without the loop-end barrier), 301 individually synchronized repetitions per process, 0.5 s warmup. For device events each condition warms its own cubin for at least 500 ms of CUDA event time immediately before 301 back-to-back timed launches. Eight rounds alternate forward and reverse order. Medians below are grouped by order (four observations each).",
+    "sass_80": {
+      "base": {
+        "regs": 246,
+        "spill_store_load_bytes": [
+          0,
+          0
+        ],
+        "loop_pc": [
+          "0x1ef0",
+          "0xadc0"
+        ],
+        "barrier_pc": [
+          "0x21c0",
+          "0xadb0"
+        ],
+        "loop_static_counts": {
+          "IMMA": 80,
+          "I2FP": 352,
+          "F2FP": 0,
+          "FFMA": 320,
+          "FMUL": 672,
+          "LDG": 16,
+          "STS": 18,
+          "LDS": 258,
+          "BAR": 2
+        }
+      },
+      "nostage": {
+        "regs": 104,
+        "spill_store_load_bytes": [
+          0,
+          0
+        ],
+        "loop_pc": [
+          "0x1b40",
+          "0xa4e0"
+        ],
+        "barrier_pc": [
+          "0x1b40",
+          "0xa4d0"
+        ],
+        "loop_static_counts": {
+          "IMMA": 80,
+          "I2FP": 352,
+          "F2FP": 0,
+          "FFMA": 320,
+          "FMUL": 672,
+          "LDG": 0,
+          "STS": 0,
+          "LDS": 258,
+          "BAR": 2
+        }
+      },
+      "epilogue": {
+        "regs": 255,
+        "spill_store_load_bytes": [
+          16,
+          16
+        ],
+        "loop_pc": [
+          "0x1d70",
+          "0x45d0"
+        ],
+        "barrier_pc": [
+          "0x2060",
+          "0x45c0"
+        ],
+        "loop_static_counts": {
+          "IMMA": 80,
+          "I2FP": 0,
+          "F2FP": 0,
+          "FFMA": 0,
+          "FMUL": 0,
+          "LDG": 16,
+          "STS": 18,
+          "LDS": 176,
+          "BAR": 2
+        }
+      },
+      "Dmatched": {
+        "regs": 106,
+        "spill_store_load_bytes": [
+          0,
+          0
+        ],
+        "loop_pc": [
+          "0x19c0",
+          "0x37d0"
+        ],
+        "barrier_pc": [
+          "0x19c0",
+          "0x37c0"
+        ],
+        "loop_static_counts": {
+          "IMMA": 80,
+          "I2FP": 0,
+          "F2FP": 0,
+          "FFMA": 0,
+          "FMUL": 0,
+          "LDG": 0,
+          "STS": 0,
+          "LDS": 176,
+          "BAR": 2
+        }
+      },
+      "Ckeep": {
+        "regs": 255,
+        "spill_store_load_bytes": [
+          88,
+          88
+        ],
+        "loop_pc": [
+          "0x1e80",
+          "0x46e0"
+        ],
+        "barrier_pc": [
+          "0x2270",
+          "0x46d0"
+        ],
+        "loop_static_counts": {
+          "IMMA": 80,
+          "I2FP": 0,
+          "F2FP": 0,
+          "FFMA": 0,
+          "FMUL": 0,
+          "LDG": 16,
+          "STS": 21,
+          "LDS": 176,
+          "BAR": 2
+        }
+      },
+      "onebar": {
+        "regs": 104,
+        "spill_store_load_bytes": [
+          0,
+          0
+        ],
+        "loop_pc": [
+          "0x1b40",
+          "0xa4d0"
+        ],
+        "barrier_pc": [
+          "0x1b40"
+        ],
+        "loop_static_counts": {
+          "IMMA": 80,
+          "I2FP": 352,
+          "F2FP": 0,
+          "FFMA": 320,
+          "FMUL": 672,
+          "LDG": 0,
+          "STS": 0,
+          "LDS": 258,
+          "BAR": 1
+        }
+      }
+    },
+    "device_events_us": "2026-11-29-gemm4-controls/square-events.json",
+    "interpretation": "The host-synchronized BN=80 runs reproduce the slowdown. The loop in A and B has 80 IMMA, 352 I2FP, 672 FMUL and 320 FFMA. B removes the LDG/STS work and places the two BAR instructions across the loop backedge. Its 104 registers allow a second resident block, but this square grid has only 64 blocks for 156 SMs. With the longer device warmup, BN=80 forward/reverse medians (us) are A 53.74/53.70, B 53.87/53.92, E 53.80/53.84 and B with aggressive ptxas 53.77/53.80. Neither intervention reproduces the earlier 0.9 us recovery. BN=64 B still varies by order (44.98/43.08 us), even changing direction relative to A (43.95/43.40 us). The event data and static SASS leave the cause of the host-timed slowdown unresolved.",
+    "ncu": "RmProfilingAdminOnly=1; account has no effective capabilities. No per-stall cycle or achieved-occupancy attribution."
+  }
+}

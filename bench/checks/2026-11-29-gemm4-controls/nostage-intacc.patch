@@ -1,0 +1,91 @@
+--- a/src/mojo_dllm/gpu/kernels.mojo
++++ b/src/mojo_dllm/gpu/kernels.mojo
+@@ -952,8 +952,8 @@
+     N: Int32,
+     K: Int32,
+     aq: I8Ptr,
+-    ad: F32Ptr,
+-    as_: F32Ptr,
++    _ad: F32Ptr,
++    _as: F32Ptr,
+     T: Int32,
+     dst: F32Ptr,
+     ldo: Int32,
+@@ -976,9 +976,6 @@
+     var sA = unsafe_stack_allocation[
+         BN * SW, Int32, alignment=16, address_space=AddressSpace.SHARED
+     ]()
+-    var sAds = unsafe_stack_allocation[
+-        BN * 16, Float32, alignment=16, address_space=AddressSpace.SHARED
+-    ]()
+     var k = Int(K)
+     var n_rows = Int(N)
+     var n_tok = Int(T)
+@@ -991,7 +988,7 @@
+     var t = lane & 3
+     var row_bytes = (k // 256) * Q4K_BYTES
+     comptime NT8 = BN // 8
+-    var acc = Array[Float32, 4 * NT8](fill=0)
++    var acc = Array[Int32, 4 * NT8](fill=0)
+     var ra = 16 * warp + g
+     var rb = ra + 8
+     # Super-block b + 1 is read from global memory into registers while b
+@@ -999,19 +996,11 @@
+     var nb = k // 256
+     var wv = _q4k_load(w, row_bytes, r0, n_rows, 0, th)
+     var av = _acts_load[BN, Q4K_THREADS](aq, k, n_tok, t0, 0, th)
+-    var dv = _scales_load[BN, Q4K_THREADS](ad, as_, k, n_tok, t0, 0, th)
+-    for b in range(nb):
+-        _q4k_store(wv, sWq, sWh, th)
+-        _acts_store[BN, Q4K_THREADS](av, sA, th)
+-        _scales_store[BN, Q4K_THREADS](dv, sAds, th)
++    _q4k_store(wv, sWq, sWh, th)
++    _acts_store[BN, Q4K_THREADS](av, sA, th)
++    for _ in range(nb):
+         barrier()
+-        if b + 1 < nb:
+-            wv = _q4k_load(w, row_bytes, r0, n_rows, b + 1, th)
+-            av = _acts_load[BN, Q4K_THREADS](aq, k, n_tok, t0, b + 1, th)
+-            dv = _scales_load[BN, Q4K_THREADS](ad, as_, k, n_tok, t0, b + 1, th)
+         # ---- tensor cores
+-        var ha = sWh.unsafe_offset(ra * 4).unsafe_load[width=4, alignment=16]()
+-        var hb = sWh.unsafe_offset(rb * 4).unsafe_load[width=4, alignment=16]()
+         comptime for p in range(4):
+             var pa0 = sWq[unsafe_offset=ra * SWQ + p * 8 + t]
+             var pb0 = sWq[unsafe_offset=rb * SWQ + p * 8 + t]
+@@ -1023,12 +1012,6 @@
+                 var a1 = (pb0 >> Int32(4 * hi)) & 0x0F0F0F0F
+                 var a2 = (pa1 >> Int32(4 * hi)) & 0x0F0F0F0F
+                 var a3 = (pb1 >> Int32(4 * hi)) & 0x0F0F0F0F
+-                var s0 = _q4k_scale(ha, j)
+-                var s1 = _q4k_scale(hb, j)
+-                var ws0 = s0[0]
+-                var wm0 = s0[1]
+-                var ws1 = s1[0]
+-                var wm1 = s1[1]
+                 comptime for nt in range(NT8):
+                     var bo = (nt * 8 + g) * SW + j * 8 + t
+                     var c = _mma_k32(
+@@ -1039,16 +1022,13 @@
+                         sA[unsafe_offset=bo],
+                         sA[unsafe_offset=bo + 4],
+                     )
+-                    # (d, s) of tokens 2t and 2t + 1 in one 128-bit load.
+-                    var q = sAds.unsafe_offset(
+-                        (j * BN + nt * 8 + 2 * t) * 2
+-                    ).unsafe_load[width=4, alignment=16]()
+-                    acc[nt * 4 + 0] += ws0 * q[0] * Float32(c[0]) + wm0 * q[1]
+-                    acc[nt * 4 + 1] += ws0 * q[2] * Float32(c[1]) + wm0 * q[3]
+-                    acc[nt * 4 + 2] += ws1 * q[0] * Float32(c[2]) + wm1 * q[1]
+-                    acc[nt * 4 + 3] += ws1 * q[2] * Float32(c[3]) + wm1 * q[3]
++                    comptime for e in range(4):
++                        acc[nt * 4 + e] += c[e]
+         barrier()
+-    _store_tile[BN](acc, dst, Int(ldo), r0, t0, n_rows, n_tok, warp, g, t)
++    var values = Array[Float32, 4 * NT8](fill=0)
++    comptime for e in range(4 * NT8):
++        values[e] = Float32(acc[e])
++    _store_tile[BN](values, dst, Int(ldo), r0, t0, n_rows, n_tok, warp, g, t)
+
+
+ @always_inline

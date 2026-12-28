@@ -162,7 +162,7 @@ run_gpu_tests_step() {
     step gpu-tests "GPU tests (count pinned)" bash scripts/run-gpu-tests.sh
 }
 run_gpu_build_step() {
-    step gpu-build "GPU test suite builds" bash scripts/build.sh tests/gpu/test_gpu.mojo build/tests/test_gpu
+    step gpu-build "GPU test suite builds" bash scripts/build-gpu-tests.sh
 }
 need() {
     command -v "$1" >/dev/null 2>&1 || {
