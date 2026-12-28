@@ -36,6 +36,8 @@ from mojo_dllm.gpu.kernels import (
     mma_tile_gpu,
     _pick_bn,
     _pick_q4_bn,
+    _pick_q6_bn,
+    _q6_launch_plan,
     _launch,
     _launch_q6,
 )
@@ -557,6 +559,36 @@ def test_q4_tile_widths_preserve_outputs() raises:
         for i in range(rows * N):
             assert_equal(x32[i], x64[i], "32 vs 64: " + String(i))
             assert_equal(x32[i], x80[i], "32 vs 80: " + String(i))
+
+
+def test_q6_tile_width_balances_work_and_sm_waves() raises:
+    assert_equal(_pick_q6_bn(155, 512, 156), 16, "narrow projection")
+    assert_equal(_pick_q6_bn(155, 512, 0), 80, "no SM count")
+    # BN16 needs seven waves and BN64 needs two. The wave overhead matters.
+    assert_equal(_pick_q6_bn(283, 3584, 156), 64, "cost of extra waves")
+    # With more SMs, BN32 drops from four waves to three and beats BN64.
+    assert_equal(_pick_q6_bn(283, 3584, 170), 32, "use the device SM count")
+    # BN32 and BN80 cost 96 each: two (32 + 16) waves vs. one (80 + 16).
+    assert_equal(_pick_q6_bn(155, 3584, 156), 32, "tie favors narrower tile")
+    assert_equal(_pick_q6_bn(320, 512, 156), 32, "last tuned canvas length")
+    assert_equal(_pick_q6_bn(321, 512, 156), 80, "long canvas fallback")
+
+
+def test_q6_launch_plan_uses_tall_tiles_for_short_vocabulary_projections() raises:
+    var bn, rows = _q6_launch_plan(32, 65536, 156)
+    assert_equal(bn, 32, "tall tile width")
+    assert_equal(rows, 128, "tall tile height at both cutoffs")
+
+    _, rows = _q6_launch_plan(32, 65535, 156)
+    assert_equal(rows, 64, "one row below the vocabulary cutoff")
+    bn, rows = _q6_launch_plan(33, 65536, 156)
+    assert_equal(bn, 64, "use the wave-based width above the token cutoff")
+    assert_equal(rows, 64, "one token above the canvas cutoff")
+    _, rows = _q6_launch_plan(32, 65536, 0)
+    assert_equal(rows, 64, "no SM count")
+    bn, rows = _q6_launch_plan(155, 512, 156)
+    assert_equal(bn, 16, "narrow tile from the wave heuristic")
+    assert_equal(rows, 64, "narrow tile height")
 
 
 def test_q6_short_and_tall_tiles_preserve_outputs() raises:
